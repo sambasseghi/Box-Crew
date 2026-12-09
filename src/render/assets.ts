@@ -11,7 +11,7 @@ const base = import.meta.env.BASE_URL + 'assets/';
 
 async function json<T>(name: string): Promise<T> { return (await fetch(base + name)).json(); }
 
-function applyMaterials(root: THREE.Object3D, infos: MatInfo[], outline: number) {
+function applyMaterials(root: THREE.Object3D, infos: MatInfo[], outline: number, darkRim = false) {
   const byName = new Map(infos.map(i => [i.name, i]));
   const add: [THREE.Object3D, THREE.Mesh][] = [];
   root.traverse((n: any) => {
@@ -19,6 +19,11 @@ function applyMaterials(root: THREE.Object3D, infos: MatInfo[], outline: number)
     const old = n.material as THREE.Material;
     const info = byName.get(old.name.replace(/\.\d+$/, '')) ?? { name: old.name, color: [0.8, 0.8, 0.8], kind: 'toon', alpha: 1 } as MatInfo;
     n.material = makeToon(info);
+    // the rim highlight would wash out dark surfaces seen at a low angle, so dark ones get less of it
+    if (darkRim && (n.material as any).uniforms?.rim) {
+      const [r, g, b] = info.color, lum = 0.3 * r + 0.59 * g + 0.11 * b;
+      (n.material as any).uniforms.rim.value = Math.min(1, Math.max(0.08, lum * 1.6));
+    }
     n.frustumCulled = false;
     const skip = info.kind === 'emit' || info.alpha < 0.999 || /Ink|White|Iris|Glass|Bulb/.test(info.name);
     if (!skip && outline > 0) {
@@ -84,4 +89,12 @@ export function cloneChar(t: CharTemplate): THREE.Object3D {
     n.material = Array.isArray(n.material) ? n.material.map(one) : one(n.material);
   });
   return c;
+}
+
+/** Load an extra arena's model when it's first needed, with the same toon materials and outlines. */
+export async function loadArenaModel(name: string): Promise<THREE.Object3D> {
+  const loader = new GLTFLoader();
+  const [g, mats] = await Promise.all([loader.loadAsync(base + name + '.glb'), json<MatInfo[]>(name + '_materials.json')]);
+  applyMaterials(g.scene, mats, 0.02, true);
+  return g.scene;
 }

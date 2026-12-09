@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeToon, makeOutline } from './toon';
 import { STAGES } from '../game/stage';
 import { GameEvent } from '../game/sim';
+import { TEX } from './fx';
 
 // The Nightclub's moving parts, plus a plain blockout of the room.
 // The blockout is temporary: it stands in for the Blender model until Sam approves the draft.
@@ -17,10 +18,26 @@ export class ClubFloor {
   private tiles: { m: THREE.MeshBasicMaterial; col: number; row: number }[] = [];
   private t = 0;
   private flash = 0;
+  private hot = 0; // seconds of lasers and full lights left after a drop
+  private block = new THREE.Group();
+  private ball!: THREE.Mesh;
+  private sparkles: { s: THREE.Sprite; a: number; y: number; r: number }[] = [];
+  private beams: { m: THREE.Mesh; mat: THREE.ShaderMaterial; phase: number; base: THREE.Color }[] = [];
+  private lasers: { m: THREE.Mesh; phase: number }[] = [];
 
   constructor() {
+    this.group.add(this.block);
     this.blockout();
     this.buildTiles();
+    this.buildMirrorBall();
+    this.buildBeams();
+    this.buildLasers();
+  }
+
+  /** Swap the plain blockout for the Blender model once it has loaded. */
+  setModel(model: THREE.Object3D) {
+    this.group.remove(this.block);
+    this.group.add(model);
   }
 
   // ---- temporary blockout, replaced by the Blender model
@@ -31,7 +48,7 @@ export class ClubFloor {
       m.add(new THREE.Mesh(geo, makeOutline(0.02)));
       // depth d runs into the screen, so z is minus d
       m.position.set((x0 + x1) / 2, (y0 + y1) / 2, -(d0 + d1) / 2);
-      this.group.add(m);
+      this.block.add(m);
     };
     const dark: [number, number, number] = [0.16, 0.12, 0.22], mid: [number, number, number] = [0.3, 0.25, 0.38], light: [number, number, number] = [0.45, 0.4, 0.52];
     box(-13, 13, -3.2, 0, -3, 8.7, dark);         // floor slab
@@ -60,10 +77,85 @@ export class ClubFloor {
     }
   }
 
+  // ---- the mirror ball and the sparkles it throws round the room
+  private buildMirrorBall() {
+    const geo = new THREE.IcosahedronGeometry(0.5, 2);
+    geo.computeVertexNormals();
+    this.ball = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ color: 0xdfe4ee, metalness: 0.2, roughness: 0.35, flatShading: true, emissive: 0x30303a }));
+    this.ball.position.set(0, 8.3, -1.5);
+    const chain = new THREE.Mesh(new THREE.CylinderGeometry(0.02, 0.02, 3, 6), new THREE.MeshBasicMaterial({ color: 0x8a8c96 }));
+    chain.position.set(0, 10.3, -1.5);
+    const glow = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0xbfd8ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, opacity: 0.5 }));
+    glow.scale.setScalar(2.2); glow.position.copy(this.ball.position);
+    this.group.add(this.ball, chain, glow);
+    const light = new THREE.HemisphereLight(0xffffff, 0x222233, 1.5);
+    this.group.add(light);
+    for (let i = 0; i < 46; i++) {
+      const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      s.scale.setScalar(0.18 + Math.random() * 0.14);
+      this.group.add(s);
+      this.sparkles.push({ s, a: Math.random() * Math.PI * 2, y: 0.5 + Math.random() * 8, r: 0.4 + Math.random() * 0.6 });
+    }
+  }
+
+  // ---- coloured spotlight beams from the lamps under the rig
+  private buildBeams() {
+    const len = 6.2;
+    const geo = new THREE.ConeGeometry(1.1, len, 24, 1, true).translate(0, -len / 2, 0);
+    const colours = ['#ff3bd0', '#25d4ff', '#9a4bff', '#25d4ff', '#ff3bd0'];
+    [-2.8, -1.4, 0, 1.4, 2.8].forEach((x, i) => {
+      const base = new THREE.Color(colours[i]);
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { col: { value: base.clone() }, k: { value: 0.3 } },
+        vertexShader: `varying float vY; void main() { vY = clamp(-position.y / ${len.toFixed(1)}, 0.0, 1.0); gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `uniform vec3 col; uniform float k; varying float vY; void main() { float a = pow(1.0 - vY, 1.6) * k; gl_FragColor = vec4(col, a); }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      });
+      const m = new THREE.Mesh(geo, mat);
+      m.position.set(x, 5.72, 1.9);
+      this.group.add(m);
+      this.beams.push({ m, mat, phase: i * 1.3, base });
+    });
+  }
+
+  // ---- lasers fanning out from the DJ booth, on for a while after each drop
+  private buildLasers() {
+    const geo = new THREE.CylinderGeometry(0.018, 0.018, 1, 6).translate(0, 0.5, 0);
+    for (let i = 0; i < 6; i++) {
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0x3bff9a : 0xff3bd0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      m.position.set(9.8, 2.5, -0.6);
+      m.scale.set(1, 22, 1);
+      m.visible = false;
+      this.group.add(m);
+      this.lasers.push({ m, phase: i * 0.55 });
+    }
+  }
+
   update(dt: number, timing: { until: number; building: boolean } | null, events: GameEvent[]) {
     this.t += dt;
-    if (events.some(e => e.k === 'drop')) this.flash = 1;
+    if (events.some(e => e.k === 'drop')) { this.flash = 1; this.hot = 10; }
     this.flash = Math.max(0, this.flash - dt * 1.6);
+    this.hot = Math.max(0, this.hot - dt);
+    const beatF = this.t * BPM / 60, onBeat = 1 - (beatF % 1);
+    // mirror ball turns, its sparkles drift round the walls and floor
+    this.ball.rotation.y += dt * 0.6;
+    for (const sp of this.sparkles) {
+      const a = sp.a + this.t * 0.25;
+      sp.s.position.set(Math.sin(a) * 12.5 * sp.r + Math.cos(a * 0.7) * 2, sp.y, -8.5 + (Math.cos(a) * 0.5 + 0.5) * 9);
+      (sp.s.material as THREE.SpriteMaterial).opacity = 0.25 + 0.5 * Math.max(0, Math.sin(this.t * 3 + sp.a * 5));
+    }
+    // beams sweep and pulse on the beat; the build up makes them wild, the drop makes them full
+    for (const b of this.beams) {
+      const wild = timing?.building ? 2.5 : this.hot > 0 ? 1.6 : 1;
+      b.m.rotation.z = Math.sin(this.t * 0.7 * wild + b.phase) * 0.5;
+      b.m.rotation.x = Math.cos(this.t * 0.5 * wild + b.phase * 0.7) * 0.35;
+      b.mat.uniforms.k.value = (0.12 + 0.2 * onBeat) * (this.hot > 0 ? 1.6 : 1) + this.flash * 0.4;
+    }
+    for (const l of this.lasers) {
+      l.m.visible = this.hot > 0 || (timing?.building ?? false);
+      l.m.rotation.z = Math.PI / 2 + 0.05 + Math.sin(this.t * 1.4 + l.phase) * 0.28 + l.phase * 0.06;
+      l.m.rotation.x = Math.sin(this.t * 0.9 + l.phase) * 0.15;
+    }
     const beat = this.t * BPM / 60;
     const step = Math.floor(beat);
     const pulse = 1 - (beat % 1); // bright on the beat, fading until the next one

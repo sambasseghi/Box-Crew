@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Assets, cloneChar } from './assets';
+import { Assets, cloneChar, loadArenaModel } from './assets';
 import { setOpacity, makeToon, makeOutline } from './toon';
 import { CharId, CHARS, statScale } from '../game/defs';
 import { Snap, PSnap, F } from '../game/snapshot';
@@ -197,7 +197,11 @@ export class View {
   setArena(id: ArenaId) {
     this.arena = id;
     this.gardenGroup.visible = id === 'garden';
-    if (id === 'club' && !this.club) { this.club = new ClubFloor(); this.scene.add(this.club.group); }
+    if (id === 'club' && !this.club) {
+      const club = new ClubFloor(); this.club = club; this.scene.add(club.group);
+      // the room model loads the first time the club is played; the blockout shows until then
+      loadArenaModel('club').then(m => club.setModel(m)).catch(e => console.warn('club model', e));
+    }
     if (this.club) this.club.group.visible = id === 'club';
     this.canvas.style.background = id === 'club' ? ClubFloor.sky : this.gardenSky;
   }
