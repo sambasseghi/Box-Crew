@@ -74,7 +74,8 @@ function settingsScreen(back: () => void) {
 }
 
 function account(tab: 'in' | 'new' | 'guest' = 'guest', note = '') {
-  if (currentProfile()) { profileScreen(title, true); return; }
+  const signedIn = currentProfile();
+  if (signedIn) { S.name = signedIn.username; modes(); return; }
   const enabled = accountsEnabled();
   const tabs = `<div class="tabs">
       <button class="${tab === 'in' ? 'on' : ''}" data-tab="in">Sign in</button>
@@ -194,7 +195,7 @@ function modes(err = '') {
   $('#join').onclick = () => joinRoom(($('#code') as HTMLInputElement).value.trim().toUpperCase());
   ($('#code') as HTMLInputElement).onkeydown = e => { if (e.key === 'Enter') $('#join').click(); };
   $('#practice').onclick = practicePick;
-  $('#back').onclick = () => account();
+  $('#back').onclick = () => (currentProfile() ? title() : account());
 }
 
 // ------------------------------------------------------------ hosting
