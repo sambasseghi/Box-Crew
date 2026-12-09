@@ -7,6 +7,7 @@ import { GameEvent } from '../game/sim';
 import { STAGE } from '../game/stage';
 import { engine } from '../audio/engine';
 import { Effects, TEX } from './fx';
+import { buildDodo } from './dodo';
 import { groundAt } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
@@ -59,6 +60,12 @@ export class View {
     this.flashEl.className = 'screen-flash';
     document.body.appendChild(this.flashEl);
     for (const t of STAGE.trampolines) this.buildTrampoline(t.x, t.d, t.r, t.top);
+    // easter egg: a dodo skeleton in the clay under the decking, set into the soil face
+    const dodo = buildDodo();
+    dodo.position.set(10.2, -0.85, 3.03);
+    dodo.scale.multiplyScalar(1.25);
+    dodo.scale.z *= 0.5;
+    this.scene.add(dodo);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
