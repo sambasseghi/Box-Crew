@@ -38,6 +38,11 @@ function cleanClip(c: THREE.AnimationClip): THREE.AnimationClip {
     if (t.name === 'root.position') {
       for (let i = 0; i < t.values.length; i += 3) { t.values[i] = 0; t.values[i + 2] = 0; }
     }
+    // Devan's Rolling Thunder spun backwards: reverse the hip spin so he rolls forward.
+    // The spin is around one axis, so swapping x and w mirrors the angle around the curled pose.
+    if (c.name === 'Devan_RollingThunder' && t.name === 'hips.quaternion') {
+      for (let i = 0; i < t.values.length; i += 4) { const x = t.values[i]; t.values[i] = t.values[i + 3]; t.values[i + 3] = x; }
+    }
   }
   return c;
 }
