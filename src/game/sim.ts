@@ -1,0 +1,571 @@
+import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
+import { STAGE, groundAt } from './stage';
+
+export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
+
+export type PState = 'idle' | 'run' | 'air' | 'land' | 'attack' | 'special' | 'dodge' | 'ult' | 'busy'
+  | 'hitstun' | 'launch' | 'stunned' | 'dead' | 'respawn';
+
+export interface Fx {
+  rage: number; tired: number; mog: number; love: number; loveNext: number; sprint: number; still: number;
+  copy: CharId | null; theft: number; theftChar: CharId | null; laser: number; beam: number; ultHeld: number;
+  swimUsed: boolean; swim: number; charge: number; hidden: number; laserCd: number;
+}
+
+export interface Player {
+  id: number; name: string; char: CharId; team: number; bot: boolean;
+  x: number; y: number; d: number; vx: number; vy: number; vd: number;
+  facing: number; grounded: boolean; onPlatform: boolean; jumps: number;
+  health: number; lives: number; meter: number; out: boolean;
+  state: PState; t: number; move: string; hitIds: number[]; hitTimers: Record<number, number>;
+  anim: string; animStamp: number; animDur: number;
+  inv: number; freeze: number; drop: number; dodgeCd: number; specialCd: number;
+  chain: number; lastLight: number; stunLeft: number; lastHitBy: number;
+  fx: Fx; input: number; prev: number; kos: number;
+}
+
+export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean }
+
+export interface GameEvent { k: 'hit' | 'ko' | 'riff' | 'slam' | 'heal' | 'laser' | 'ult' | 'respawn'; x: number; y: number; big?: boolean; who?: number }
+
+export interface Game {
+  frame: number; players: Player[]; timer: number; mode3d: number; sudden: boolean;
+  over: boolean; winner: string; settings: Settings; events: GameEvent[];
+}
+
+const G = 32, JUMP_V = 12, FPS = 60;
+
+function newFx(): Fx {
+  return { rage: 0, tired: 0, mog: 0, love: 0, loveNext: 1800 + Math.floor(Math.random() * 900), sprint: 0, still: 0,
+    copy: null, theft: 0, theftChar: null, laser: 0, beam: 0, ultHeld: 0, swimUsed: false, swim: 0, charge: 0, hidden: 0, laserCd: 0 };
+}
+
+export function createGame(entries: { id: number; name: string; char: CharId; team: number; bot?: boolean }[], settings: Settings): Game {
+  const players: Player[] = entries.map((e, i) => ({
+    id: e.id, name: e.name, char: e.char, team: e.team, bot: !!e.bot,
+    x: STAGE.spawns[i % STAGE.spawns.length], y: 3, d: 0, vx: 0, vy: 0, vd: 0,
+    facing: STAGE.spawns[i % STAGE.spawns.length] > 0 ? -1 : 1, grounded: false, onPlatform: false, jumps: CHARS[e.char].jumps,
+    health: 100, lives: settings.lives, meter: 0, out: false,
+    state: 'air', t: 0, move: '', hitIds: [], hitTimers: {}, anim: '', animStamp: 0, animDur: 0,
+    inv: 0, freeze: 0, drop: 0, dodgeCd: 0, specialCd: 0, chain: 0, lastLight: 0, stunLeft: 0, lastHitBy: -1,
+    fx: newFx(), input: 0, prev: 0, kos: 0,
+  }));
+  return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [] };
+}
+
+export const effChar = (p: Player): CharId => (p.fx.theft > 0 && p.fx.theftChar ? p.fx.theftChar : p.char);
+
+function stats(p: Player): Stats {
+  const base = CHARS[effChar(p)].stats;
+  let s = { ...base };
+  if (p.fx.rage > 0) s = { weight: 8, speed: 8, air: 8, power: 8, range: 8 };
+  if (p.fx.love > 0) s = { weight: s.weight * 1.1, speed: s.speed * 1.1, air: s.air * 1.1, power: s.power * 1.1, range: s.range * 1.1 };
+  return s;
+}
+
+function runSpeed(p: Player): number {
+  let v = statScale.run(stats(p));
+  if (p.fx.rage > 0) v *= 1.15;
+  if (p.fx.tired > 0) v *= 0.55;
+  if (effChar(p) === 'dixon') v *= 1 + 0.4 * Math.min(1, p.fx.sprint / 120);
+  return v;
+}
+
+function canHit(g: Game, a: Player, b: Player): boolean {
+  if (a.id === b.id || b.out || b.state === 'dead') return false;
+  if (g.settings.teams && !g.settings.friendlyFire && a.team === b.team) return false;
+  return true;
+}
+
+function setState(p: Player, s: PState, move = '') {
+  p.state = s; p.t = 0; p.move = move; p.hitIds = []; p.hitTimers = {};
+}
+
+function startMove(p: Player, s: PState, move: string) {
+  setState(p, s, move);
+  p.fx.still = 0;
+}
+
+// ---------------------------------------------------------------- hits
+
+function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number; light?: boolean; special?: boolean; stun?: number },
+                  dirX: number, dirD = 0) {
+  if (v.inv > 0) return;
+  const vc = effChar(v);
+  // Devan's Belly Bounce sends the attacker flying instead
+  if (vc === 'devan' && v.state === 'dodge' && v.t >= 3 && v.t <= 26) {
+    knock(g, v, a, { dmg: 0, base: 9, growth: 0, angle: 40 }, -dirX, -dirD);
+    g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: false });
+    return;
+  }
+  if (hit.special && v.char === 'praneel' && v.fx.theft <= 0) {
+    v.fx.copy = effChar(a);
+    if (v.state === 'special' && v.move === 'copyStance') { g.events.push({ k: 'hit', x: v.x, y: v.y + 1 }); return; }
+  }
+  const dmg = hit.dmg * statScale.power(stats(a));
+  v.health = Math.max(0, v.health - dmg);
+  a.meter = Math.min(100, a.meter + dmg * 1.2);
+  v.meter = Math.min(100, v.meter + dmg * 0.6);
+  v.lastHitBy = a.id; v.fx.still = 0;
+  if (v.health <= 0) {
+    knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD);
+    ko(g, v);
+    return;
+  }
+  const armoured = hit.light && (vc === 'devan' || v.fx.rage > 0);
+  if (armoured) { v.freeze = 3; a.freeze = 3; g.events.push({ k: 'hit', x: v.x, y: v.y + 1 }); return; }
+  knock(g, a, v, hit, dirX, dirD);
+  if (hit.stun) { v.freeze += hit.stun; }
+}
+
+function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number }, dirX: number, dirD = 0) {
+  const lowHp = Math.pow(1 - v.health / 100, 1.5);
+  const kb = (hit.base + hit.growth * hit.dmg * (0.4 + 2.6 * lowHp)) / statScale.weight(stats(v));
+  const ang = hit.angle * Math.PI / 180;
+  const h = Math.cos(ang) * kb, len = Math.hypot(dirX, dirD) || 1;
+  v.vx = h * dirX / len; v.vd = h * dirD / len; v.vy = Math.sin(ang) * kb;
+  if (kb < 0.5) return;
+  v.grounded = false; v.y += 0.02;
+  const stun = Math.round(8 + kb * 1.6);
+  setState(v, kb > 11 ? 'launch' : 'hitstun'); v.stunLeft = stun;
+  const lag = Math.round(3 + hit.dmg / 3);
+  v.freeze = lag; a.freeze = Math.max(a.freeze, lag);
+  g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: kb > 11 });
+}
+
+function ko(g: Game, p: Player) {
+  g.events.push({ k: 'ko', x: p.x, y: p.y, who: p.id });
+  const by = g.players.find(q => q.id === p.lastHitBy);
+  if (by && by.id !== p.id) by.kos++;
+  if (!g.settings.practice) p.lives--;
+  setState(p, 'dead');
+  p.vx = p.vy = p.vd = 0; p.fx.rage = 0; p.fx.mog = 0; p.fx.theft = 0; p.fx.laser = 0; p.fx.beam = 0;
+  if (p.lives <= 0) p.out = true;
+}
+
+function boxHit(g: Game, a: Player, h: Hit, sx = 1, extra?: { special?: boolean }) {
+  const r = statScale.range(stats(a)) * (a.fx.rage > 0 ? 1.25 : 1);
+  const cx = a.x + a.facing * h.x * r, cy = a.y + h.y * (a.fx.rage > 0 ? 1.25 : 1);
+  const hw = h.w * r * sx / 2, hh = h.h / 2;
+  for (const v of g.players) {
+    if (!canHit(g, a, v) || a.hitIds.includes(v.id)) continue;
+    const vd = CHARS[effChar(v)];
+    if (Math.abs(v.x - cx) > hw + vd.width / 2) continue;
+    if (cy + hh < v.y || cy - hh > v.y + vd.height) continue;
+    if (g.mode3d > 0 && Math.abs(v.d - a.d) > 0.9) continue;
+    a.hitIds.push(v.id);
+    applyHit(g, a, v, { ...h, ...extra }, a.facing, g.mode3d > 0 ? (v.d - a.d) * 0.5 : 0);
+  }
+}
+
+// ---------------------------------------------------------------- specials and ultimates
+
+const SPECIAL_ANIM: Record<CharId, string> = {
+  sam: 'Sam_HaymakerCharge', ben: 'Ben_NoodleArms', dixon: 'Dixon_BikeCharge', praneel: 'Praneel_Copy', devan: 'Devan_BurgerBreak',
+};
+const ULT_ANIM: Record<CharId, [string, number]> = {
+  sam: ['Sam_Rage', 120], ben: ['Ben_MogStart', 62], dixon: ['Dixon_RockRiff', 70], praneel: ['Praneel_IdentityTheft', 70], devan: ['Devan_EarthquakeSlam', 190],
+};
+
+function doSpecial(g: Game, p: Player, c: CharId, asCopy = false) {
+  p.specialCd = asCopy ? 60 : CHARS[p.char].specialCooldown;
+  if (c === 'devan' && asCopy) p.specialCd = 300;
+  startMove(p, 'special', c);
+  p.fx.charge = 0;
+  if (asCopy) p.move = c + ':copy';
+}
+
+function specialTick(g: Game, p: Player) {
+  const key = p.move.split(':')[0] as CharId | 'copyStance';
+  const t = p.t;
+  switch (key) {
+    case 'sam': {
+      const held = (p.input & B.SPECIAL) && p.fx.charge >= 0;
+      if (p.fx.charge >= 0 && held && p.fx.charge < 90) { p.fx.charge++; p.vx *= 0.8; return; }
+      if (p.fx.charge >= 0) { p.move = 'samRelease:' + p.fx.charge; p.fx.charge = -1; p.t = 0; p.hitIds = []; return; }
+      return;
+    }
+    case 'ben':
+      if (t >= 10 && t <= 20) boxHit(g, p, { start: 0, end: 0, x: 1.9, y: 1.1, w: 3.4, h: 0.8, dmg: 9, base: 8, growth: 0.5, angle: 140 }, 1, { special: true });
+      if (t >= 52) toFree(p);
+      return;
+    case 'dixon':
+      if (t >= 6 && t <= 46) { p.vx = p.facing * 11; boxHit(g, p, { start: 0, end: 0, x: 0.6, y: 0.7, w: 1.2, h: 1.2, dmg: 9, base: 6, growth: 0.5, angle: 30 }, 1, { special: true }); }
+      if (t >= 56) toFree(p);
+      return;
+    case 'praneel':
+      if (p.move.endsWith(':copy')) { toFree(p); return; }
+      return;
+    case 'copyStance':
+      p.vx *= 0.8;
+      if (t >= 40) toFree(p);
+      return;
+    case 'devan':
+      p.vx *= 0.7;
+      if (t === 70) { p.health = Math.min(100, p.health + 15); g.events.push({ k: 'heal', x: p.x, y: p.y + 2, who: p.id }); }
+      if (t >= 96) toFree(p);
+      return;
+  }
+  if (p.move.startsWith('samRelease')) {
+    const c = Number(p.move.split(':')[1]);
+    if (t <= 12) p.vx = p.facing * 6;
+    if (t >= 5 && t <= 12) boxHit(g, p, { start: 0, end: 0, x: 0.9, y: 1.1, w: 1.0, h: 0.8, dmg: 8 + c * 14 / 90, base: 5 + c * 0.08, growth: 0.5, angle: 30 }, 1, { special: true });
+    if (t >= 32) toFree(p);
+  }
+}
+
+function doUlt(g: Game, p: Player) {
+  const c = effChar(p);
+  p.meter = 0;
+  const [anim, frames] = ULT_ANIM[c];
+  startMove(p, 'ult', c);
+  p.inv = Math.max(p.inv, frames);
+  p.animDur = frames;
+  g.events.push({ k: 'ult', x: p.x, y: p.y, who: p.id });
+  if (c === 'praneel') {
+    let best: Player | null = null, bd = 1e9;
+    for (const q of g.players) if (canHit(g, p, q)) { const dd = Math.hypot(q.x - p.x, q.y - p.y); if (dd < bd) { bd = dd; best = q; } }
+    p.fx.theftChar = best ? effChar(best) : 'sam';
+    if (best) best.meter = Math.max(0, best.meter - 15);
+  }
+  void anim;
+}
+
+function ultTick(g: Game, p: Player) {
+  const c = p.move as CharId, t = p.t;
+  p.vx *= 0.85;
+  const frames = ULT_ANIM[c][1];
+  if (c === 'dixon' && t === 30) {
+    for (const v of g.players) if (canHit(g, p, v) && v.inv <= 0) {
+      v.health = Math.max(1, v.health - 6);
+      setState(v, 'stunned'); v.stunLeft = 150; v.vx = 0; v.vd = 0;
+    }
+    g.events.push({ k: 'riff', x: p.x, y: p.y + 1 });
+  }
+  if (c === 'devan') {
+    if (t < 25) p.vy = 0;
+    if (t === 55) {
+      for (const v of g.players) if (canHit(g, p, v) && Math.abs(v.x - p.x) < 3.5 && Math.abs(v.y - p.y) < 2.5)
+        applyHit(g, p, v, { dmg: 18, base: 9, growth: 0.7, angle: 70, stun: 20 }, Math.sign(v.x - p.x) || 1);
+      g.mode3d = 480;
+      g.events.push({ k: 'slam', x: p.x, y: p.y });
+    }
+  }
+  if (t >= frames) {
+    const usedTheft = p.char === 'praneel' && p.fx.theft > 0;
+    if (c === 'sam') p.fx.rage = 600;
+    if (c === 'ben') p.fx.mog = 360;
+    if (c === 'praneel' && !usedTheft) { p.fx.theft = 600; p.meter = 100; }
+    if (usedTheft && c !== 'sam' && c !== 'ben') p.fx.theft = 1;
+    if (usedTheft && (c === 'sam' || c === 'ben')) p.fx.theft = Math.max(p.fx.theft, c === 'sam' ? 600 : 360);
+    toFree(p);
+  }
+}
+
+// ---------------------------------------------------------------- dodges
+
+function dodgeTick(g: Game, p: Player) {
+  const c = effChar(p), t = p.t;
+  switch (c) {
+    case 'sam': if (t >= 4 && t <= 24) p.vx = p.facing * 12; if (t >= 36) toFree(p); break;
+    case 'ben': p.vx *= 0.7; if (t >= 28) toFree(p); break;
+    case 'dixon':
+      p.vx *= 0.7;
+      if (t === 20) { const dir = (p.input & B.LEFT) ? -1 : (p.input & B.RIGHT) ? 1 : p.facing; p.x += dir * 2; }
+      if (t >= 50) toFree(p); break;
+    case 'praneel': if (t === 6) p.x += p.facing * 2.5; p.vx = 0; if (t >= 26) toFree(p); break;
+    case 'devan': p.vx *= 0.6; if (t >= 34) toFree(p); break;
+  }
+}
+
+function toFree(p: Player) {
+  setState(p, p.grounded ? 'idle' : 'air');
+}
+
+// ---------------------------------------------------------------- per player step
+
+function stepPlayer(g: Game, p: Player) {
+  const inp = p.input, pr = inp & ~p.prev;
+  const fx = p.fx, c = effChar(p), def = CHARS[c];
+  // timers
+  for (const k of ['rage', 'tired', 'mog', 'love', 'laser', 'beam', 'hidden', 'laserCd'] as const) if (fx[k] > 0) fx[k]--;
+  if (fx.theft > 0) { fx.theft--; if (fx.theft === 0) fx.theftChar = null; }
+  if (p.inv > 0) p.inv--;
+  if (p.dodgeCd > 0) p.dodgeCd--;
+  if (p.specialCd > 0) p.specialCd--;
+  if (p.chain > 0) p.chain--;
+  if (p.drop > 0) p.drop--;
+  if (p.char === 'sam' && fx.rage === 1) { setState(p, 'busy', 'rageEnd'); p.animDur = 90; fx.tired = 90; }
+  if (c === 'ben') { if (fx.love <= 0 && --fx.loveNext <= 0) { fx.love = 480; fx.loveNext = 1800 + Math.floor(Math.random() * 900); } }
+  p.t++;
+
+  if (p.state === 'dead') {
+    if (p.out) return;
+    if (p.t > 60) {
+      p.x = STAGE.respawn.x + (p.id % 3 - 1) * 1.5; p.y = STAGE.respawn.y; p.d = 0; p.vx = p.vy = p.vd = 0;
+      p.health = 100; p.inv = 120; setState(p, 'respawn'); fx.swimUsed = false;
+      g.events.push({ k: 'respawn', x: p.x, y: p.y, who: p.id });
+    }
+    return;
+  }
+
+  const free = p.state === 'idle' || p.state === 'run' || p.state === 'air' || p.state === 'land' || p.state === 'respawn';
+  const dirX = ((inp & B.RIGHT) ? 1 : 0) - ((inp & B.LEFT) ? 1 : 0);
+  const in3d = g.mode3d > 0;
+  const jumpPressed = in3d ? (pr & B.JUMP) : (pr & (B.UP | B.JUMP));
+  const dirD = in3d ? (((inp & B.UP) ? 1 : 0) - ((inp & B.DOWN) ? 1 : 0)) : 0;
+
+  if (p.state === 'respawn') {
+    p.vy = 0; p.vx = dirX * 3;
+    if (p.t > 120 || (pr & ~0)) { setState(p, 'air'); }
+  }
+
+  // ---- actions
+  if (free && p.state !== 'respawn') {
+    if (inp !== 0) fx.still = 0;
+    if ((pr & B.ULT) && p.meter >= 100) doUlt(g, p);
+    else if ((pr & B.DODGE) && p.dodgeCd <= 0) { startMove(p, 'dodge', c); p.dodgeCd = 90; p.inv = CHARS[c].dodgeFrames > 0 ? (c === 'devan' ? 0 : c === 'dixon' ? 42 : 26) : 0; if (c === 'dixon') fx.hidden = 30; }
+    else if (pr & B.SPECIAL && p.specialCd <= 0) {
+      if (c === 'praneel' && p.char === 'praneel' && fx.theft <= 0) {
+        if (fx.copy) { const stolen = fx.copy; fx.copy = null; doSpecial(g, p, stolen, true); p.move = stolen + ':copy'; }
+        else { startMove(p, 'special', 'copyStance'); p.specialCd = 40; }
+      } else doSpecial(g, p, c);
+    }
+    else if (pr & B.HEAVY) startMove(p, 'attack', 'heavy');
+    else if (pr & B.LIGHT) { const second = p.chain > 0 && p.lastLight === 1; startMove(p, 'attack', second ? 'light2' : 'light1'); p.lastLight = second ? 2 : 1; }
+  }
+  // Ben's lasers work during Mog while moving freely
+  if (fx.mog > 0 && effChar(p) === 'ben' && p.state !== 'ult') {
+    if (inp & B.ULT) fx.ultHeld++; else { if (fx.ultHeld > 0 && fx.ultHeld < 12 && fx.laserCd <= 0) { fx.laser = 12; fx.laserCd = 20; p.hitIds = []; } fx.ultHeld = 0; }
+    if (fx.ultHeld >= 12) fx.beam = 2;
+    if (fx.laser > 0 || fx.beam > 0) laserHits(g, p, fx.beam > 0);
+  }
+
+  // ---- state logic
+  const atkSpd = statScale.attackSpeed(stats(p)) * (fx.rage > 0 ? 1.15 : 1);
+  switch (p.state) {
+    case 'attack': {
+      const m: Move = (def as any)[p.move];
+      const f = p.t * atkSpd;
+      if (m.dash && f >= m.dash.from && f <= m.dash.to) p.vx = p.facing * m.dash.speed;
+      else if (p.grounded) p.vx *= 0.75;
+      for (const h of m.hits) if (f >= h.start && f <= h.end) boxHit(g, p, h);
+      if (c === 'praneel' && p.move === 'heavy' && Math.floor(f) === 48) {
+        // Thousand Cuts: the damage lands once the swords click back in
+        for (const id of p.hitIds) { const v = g.players.find(q => q.id === id); if (v && v.state !== 'dead') { v.hitIds = []; applyHit(g, p, v, { dmg: 13, base: 7, growth: 0.6, angle: 45 }, -p.facing); } }
+      }
+      if (f >= m.frames) { if (m.light) p.chain = 18; toFree(p); }
+      p.animDur = m.frames / atkSpd;
+      break;
+    }
+    case 'special': specialTick(g, p); break;
+    case 'ult': ultTick(g, p); break;
+    case 'dodge': dodgeTick(g, p); break;
+    case 'busy': p.vx *= 0.8; if (p.t >= p.animDur) toFree(p); break;
+    case 'hitstun': case 'launch': case 'stunned':
+      if (p.state === 'launch') { p.vx *= 0.985; } else if (p.grounded) p.vx *= 0.85;
+      if (--p.stunLeft <= 0) toFree(p);
+      break;
+  }
+
+  // ---- movement
+  const control = p.state === 'idle' || p.state === 'run' || p.state === 'air' || p.state === 'land';
+  if (control) {
+    const target = dirX * runSpeed(p);
+    p.vx += (target - p.vx) * (p.grounded ? 0.3 : 0.09 * statScale.air(stats(p)) / 0.9);
+    if (in3d) p.vd += (dirD * runSpeed(p) * 0.8 - p.vd) * (p.grounded ? 0.3 : 0.1);
+    if (dirX !== 0) p.facing = dirX;
+    if (c === 'dixon' && p.grounded && dirX !== 0 && Math.abs(p.vx) > 4) fx.sprint = Math.min(160, fx.sprint + 1); else if (c === 'dixon' && dirX === 0) fx.sprint = 0;
+    if (jumpPressed) {
+      if (p.grounded) { p.vy = JUMP_V * (0.95 + 0.01 * stats(p).air); p.grounded = false; p.jumps = def.jumps - 1; setState(p, 'air'); }
+      else if (p.jumps > 0) { p.vy = JUMP_V * 0.92; p.jumps--; setState(p, 'air'); }
+      else if (c === 'sam' && !fx.swimUsed) { fx.swimUsed = true; fx.swim = 36; p.vy = 10; p.vx = p.facing * 5; setState(p, 'air'); }
+    }
+    if (!in3d && (pr & B.DOWN)) {
+      if (p.grounded && p.onPlatform) { p.drop = 14; p.grounded = false; p.y -= 0.05; }
+      else if (!p.grounded && p.vy < 6) p.vy = Math.min(p.vy, -15);
+    }
+    if (p.grounded) setState2(p, Math.abs(p.vx) > 0.6 && dirX !== 0 ? 'run' : (p.state === 'land' && p.t < 8 ? 'land' : 'idle'));
+  } else if (in3d && p.grounded) p.vd *= 0.8;
+  if (!in3d) { p.vd = 0; p.d *= 0.85; if (Math.abs(p.d) < 0.01) p.d = 0; }
+  if (fx.swim > 0) fx.swim--;
+
+  // stillness for Praneel's Shadow
+  if (c === 'praneel' && p.grounded && p.state === 'idle' && inp === 0) fx.still++; else if (inp !== 0 || p.state !== 'idle') fx.still = 0;
+
+  // ---- physics
+  if (p.freeze > 0) { p.freeze--; return; }
+  if (p.state !== 'respawn' && !(p.state === 'ult' && effChar(p) === 'devan' && p.t < 25)) p.vy -= G / FPS * (p.vy < 0 && (inp & B.DOWN) && !in3d ? 1.4 : 1);
+  if (p.vy < -26) p.vy = -26;
+  const px = p.x, py = p.y;
+  p.x += p.vx / FPS; p.y += p.vy / FPS; p.d += p.vd / FPS;
+  if (in3d) collide3d(p);
+  land(g, p, px, py);
+
+  // ---- blast zones
+  const b = STAGE.blast;
+  if (p.x < b.left || p.x > b.right || p.y < b.bottom || p.y > b.top) ko(g, p);
+}
+
+function setState2(p: Player, s: PState) {
+  if (p.state !== s) { p.state = s; p.t = 0; }
+}
+
+function collide3d(p: Player) {
+  for (const w of STAGE.walls3d) {
+    if (p.x > w.x0 && p.x < w.x1 && p.d > w.d0 && p.d < w.d1 && p.y < 3) {
+      const opts = [p.x - w.x0, w.x1 - p.x, p.d - w.d0, w.d1 - p.d];
+      const i = opts.indexOf(Math.min(...opts));
+      if (i === 0) p.x = w.x0; else if (i === 1) p.x = w.x1; else if (i === 2) p.d = w.d0; else p.d = w.d1;
+    }
+  }
+  if (p.d > STAGE.depth.back) p.d = STAGE.depth.back;
+}
+
+function land(g: Game, p: Player, px: number, py: number) {
+  const wasGrounded = p.grounded;
+  p.grounded = false; p.onPlatform = false;
+  const onDepth = g.mode3d <= 0 || (p.d >= STAGE.depth.front && p.d <= STAGE.depth.back + 0.5);
+  const gy = groundAt(p.x);
+  if (gy !== null && onDepth) {
+    if (p.y <= gy && py >= gy - 0.3 && p.vy <= 0) { p.y = gy; p.vy = 0; p.grounded = true; }
+    else if (p.y < gy - 0.3 && p.y > -3.2) {
+      // inside the soil block from the side: push back out of the cut edge
+      const pgy = groundAt(px);
+      if (pgy === null || py < gy - 0.3) { p.x = px; p.vx = 0; }
+    }
+  } else if (gy === null && p.y < 0 && p.y > -3.2 && py >= -3.2 && Math.abs(p.x) < 13.4 && onDepth) {
+    p.x = p.x < 0 ? Math.min(p.x, -13.0) : Math.max(p.x, 13.0); p.vx = 0;
+  }
+  if (!p.grounded && p.drop <= 0 && p.vy <= 0) {
+    for (const pl of STAGE.platforms) {
+      if (p.x >= pl.x0 && p.x <= pl.x1 && py >= pl.y - 0.05 && p.y <= pl.y && (g.mode3d <= 0 || (p.d >= pl.d0 && p.d <= pl.d1))) {
+        p.y = pl.y; p.vy = 0; p.grounded = true; p.onPlatform = true; break;
+      }
+    }
+  }
+  if (p.grounded) {
+    p.jumps = CHARS[effChar(p)].jumps; p.fx.swimUsed = false;
+    if (!wasGrounded && (p.state === 'air')) setState(p, 'land');
+    if (p.state === 'launch' || p.state === 'hitstun') { if (p.vy <= 0 && p.stunLeft < 6) toFree(p); }
+  } else if (p.state === 'idle' || p.state === 'run' || p.state === 'land') setState(p, 'air');
+}
+
+function laserHits(g: Game, p: Player, beam: boolean) {
+  const eyeY = p.y + 1.55;
+  for (const v of g.players) {
+    if (!canHit(g, p, v)) continue;
+    const dx = (v.x - p.x) * p.facing;
+    if (dx < 0.3 || dx > 18) continue;
+    const vd = CHARS[effChar(v)];
+    if (eyeY < v.y || eyeY > v.y + vd.height + 0.3) continue;
+    if (g.mode3d > 0 && Math.abs(v.d - p.d) > 0.9) continue;
+    if (beam) {
+      const last = p.hitTimers[v.id] ?? -99;
+      if (g.frame - last < 10) continue;
+      p.hitTimers[v.id] = g.frame;
+      applyHit(g, p, v, { dmg: 3, base: 4, growth: 0.3, angle: 10 }, p.facing);
+    } else {
+      if (p.hitIds.includes(v.id)) continue;
+      p.hitIds.push(v.id);
+      applyHit(g, p, v, { dmg: 8, base: 7, growth: 0.5, angle: 15 }, p.facing);
+    }
+  }
+}
+
+// ---------------------------------------------------------------- animation choice
+
+function pickAnim(g: Game, p: Player) {
+  const c = effChar(p), pre = CHARS[c].prefix, fx = p.fx;
+  let name = '', dur = 0;
+  switch (p.state) {
+    case 'dead': name = pre + 'Tumble'; break;
+    case 'respawn': name = pre + 'Idle'; break;
+    case 'idle': name = pre + (fx.rage > 0 && c === 'sam' ? 'RageIdle' : fx.mog > 0 && c === 'ben' ? (fx.beam > 0 ? 'MogBeamHold' : fx.laser > 0 ? 'MogFire' : 'MogIdle') : 'Idle'); break;
+    case 'run': name = pre + (c === 'dixon' && fx.sprint > 60 ? 'Sprint' : 'Run'); break;
+    case 'air': name = fx.swim > 0 ? 'Sam_Swim' : pre + (p.vy > 0 ? 'Jump' : 'Fall'); break;
+    case 'land': name = pre + 'Land'; dur = 14; break;
+    case 'attack': { const m: Move = (CHARS[c] as any)[p.move]; name = m.anim; dur = p.animDur; break; }
+    case 'special': {
+      const key = p.move.split(':')[0];
+      if (p.move.endsWith(':copy')) { name = 'Praneel_Copy'; dur = 30; }
+      else if (key === 'copyStance') { name = 'Praneel_Copy'; dur = 40; }
+      else if (key.startsWith('samRelease')) { name = 'Sam_HaymakerRelease'; dur = 32; }
+      else { name = SPECIAL_ANIM[key as CharId]; dur = ({ sam: 0, ben: 52, dixon: 56, praneel: 40, devan: 96 } as any)[key]; }
+      break;
+    }
+    case 'ult': name = ULT_ANIM[p.move as CharId][0]; dur = ULT_ANIM[p.move as CharId][1]; break;
+    case 'dodge': name = DODGE_ANIM[c]; dur = ({ sam: 36, ben: 28, dixon: 50, praneel: 26, devan: 34 } as any)[c]; break;
+    case 'busy': name = p.move === 'rageEnd' ? 'Sam_RageEnd' : pre + 'Idle'; dur = p.animDur; break;
+    case 'hitstun': name = pre + 'Hit'; dur = 18; break;
+    case 'launch': name = pre + (p.t < 8 ? 'Launch' : 'Tumble'); break;
+    case 'stunned': name = pre + 'Stunned'; break;
+  }
+  const restart = p.t === 0 && (p.state === 'attack' || p.state === 'special' || p.state === 'dodge' || p.state === 'ult' || p.state === 'hitstun');
+  if (name !== p.anim || restart) { p.anim = name; p.animStamp++; }
+  p.animDur = dur || (p.state === 'attack' ? p.animDur : 0);
+}
+
+// ---------------------------------------------------------------- game step
+
+export function step(g: Game, inputs: Record<number, number>) {
+  if (g.over) return;
+  g.events = [];
+  g.frame++;
+  for (const p of g.players) { p.prev = p.input; p.input = inputs[p.id] ?? 0; }
+  for (const p of g.players) if (!p.out) stepPlayer(g, p);
+  for (const p of g.players) pickAnim(g, p);
+  if (g.mode3d > 0) g.mode3d--;
+  if (!g.settings.practice) {
+    if (g.timer > 0) { g.timer--; if (g.timer === 0) timeUp(g); }
+    checkWin(g);
+  }
+}
+
+function sideOf(g: Game, p: Player) { return g.settings.teams ? 'team' + p.team : 'p' + p.id; }
+
+function checkWin(g: Game) {
+  const alive = g.players.filter(p => !p.out);
+  const sides = new Set(alive.map(p => sideOf(g, p)));
+  if (g.players.length > 1 && sides.size <= 1) {
+    g.over = true;
+    const w = alive[0];
+    g.winner = !w ? 'Nobody' : g.settings.teams ? `Team ${w.team + 1}` : w.name;
+  }
+}
+
+function timeUp(g: Game) {
+  const alive = g.players.filter(p => !p.out);
+  const score = (p: Player) => p.lives * 1000 + p.health;
+  const best = Math.max(...alive.map(score));
+  const top = alive.filter(p => score(p) === best);
+  const topSides = new Set(top.map(p => sideOf(g, p)));
+  if (topSides.size === 1) { for (const p of alive) if (!top.includes(p)) p.out = true; return; }
+  // sudden death
+  g.sudden = true; g.timer = -1;
+  for (const p of alive) {
+    if (!top.includes(p)) { p.out = true; continue; }
+    p.health = 10; p.lives = 1; p.x = STAGE.spawns[top.indexOf(p) % 5]; p.y = 3; setState(p, 'air');
+  }
+}
+
+// ---------------------------------------------------------------- simple practice bot
+
+export function botInput(g: Game, p: Player): number {
+  if (p.out || p.state === 'dead') return 0;
+  const foes = g.players.filter(q => q.id !== p.id && !q.out && q.state !== 'dead');
+  if (!foes.length) return 0;
+  const t = foes.reduce((a, b) => (Math.abs(a.x - p.x) < Math.abs(b.x - p.x) ? a : b));
+  let inp = 0;
+  const dx = t.x - p.x;
+  // get back to the stage
+  if (p.x < -12.5) inp |= B.RIGHT; else if (p.x > 12.5) inp |= B.LEFT;
+  else if (Math.abs(dx) > 1.3) inp |= dx > 0 ? B.RIGHT : B.LEFT;
+  else if (g.frame % 50 < 2) inp |= Math.random() < 0.7 ? B.LIGHT : B.HEAVY;
+  if (p.y < -0.5 && p.vy < 0 && g.frame % 12 === 0) inp |= B.UP;
+  if (t.y > p.y + 2 && p.grounded && g.frame % 40 === 0) inp |= B.UP;
+  if (g.frame % 240 === 120 && Math.abs(dx) < 4) inp |= B.SPECIAL;
+  return inp;
+}
+
+export const CHAR_INDEX = (c: CharId | null) => (c ? CHAR_IDS.indexOf(c) : -1);
