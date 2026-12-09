@@ -26,7 +26,7 @@ export const STAGE = {
     { x: -4.35, d: 0, r: 1.0, top: 0.55 },  // on the lawn, bounces up to the pergola or treehouse
   ] as Trampoline[],
   depth: { front: -3, back: 8.7 },
-  blast: { left: -21, right: 21, bottom: -7, top: 17 },
+  blast: { left: -21, right: 21, bottom: -12, top: 17 },
   spawns: [-8, 8, -3, 3, 0],
   respawn: { x: 0, y: 9 },
 };

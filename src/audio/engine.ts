@@ -169,6 +169,51 @@ export class Engine {
     src.start(t, Math.random() * 1.5); src.stop(t + o.dur + 0.05);
   }
 
+  /**
+   * A rough singing or shouting voice: a buzzy source shaped by vowel filters (formants).
+   * pitch is a list of [seconds, Hz] points.
+   */
+  voice(o: { t?: number; dur: number; vol: number; pitch: [number, number][]; formants: [number, number, number][];
+    drive?: number; breath?: number; pan?: number; verb?: number; vib?: [number, number]; a?: number }) {
+    const ctx = this.ctx; if (!ctx) return;
+    const t = o.t ?? ctx.currentTime;
+    const src = ctx.createOscillator(); src.type = 'sawtooth';
+    src.frequency.setValueAtTime(o.pitch[0][1], t);
+    for (const [at, f] of o.pitch.slice(1)) src.frequency.linearRampToValueAtTime(f, t + at);
+    if (o.vib) {
+      const lfo = ctx.createOscillator(), lg = ctx.createGain();
+      lfo.frequency.value = o.vib[0]; lg.gain.value = o.vib[1];
+      lfo.connect(lg); lg.connect(src.frequency); lfo.start(t); lfo.stop(t + o.dur + 0.1);
+    }
+    let source: AudioNode = src;
+    if (o.drive) {
+      const pre = ctx.createGain(); pre.gain.value = o.drive;
+      const ws = ctx.createWaveShaper(); ws.curve = this.driveCurve;
+      src.connect(pre); pre.connect(ws); source = ws;
+    }
+    const sum = ctx.createGain(); sum.gain.value = 1;
+    for (const [f, q, gain] of o.formants) {
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = f; bp.Q.value = q;
+      const g = ctx.createGain(); g.gain.value = gain;
+      source.connect(bp); bp.connect(g); g.connect(sum);
+    }
+    if (o.breath) {
+      const n = ctx.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;
+      const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 1600; bp.Q.value = 0.6;
+      const g = ctx.createGain(); g.gain.value = o.breath;
+      n.connect(bp); bp.connect(g); g.connect(sum);
+      n.start(t, Math.random()); n.stop(t + o.dur + 0.05);
+    }
+    const env = ctx.createGain();
+    env.gain.setValueAtTime(0.0001, t);
+    env.gain.linearRampToValueAtTime(o.vol, t + (o.a ?? 0.06));
+    env.gain.setValueAtTime(o.vol, t + o.dur * 0.7);
+    env.gain.exponentialRampToValueAtTime(0.0001, t + o.dur);
+    sum.connect(env);
+    this.route(env, o);
+    src.start(t); src.stop(t + o.dur + 0.05);
+  }
+
   /** A held sound such as Ben's beam. Starting the same key again does nothing until it is stopped. */
   loop(key: string, build: (ctx: AudioContext, out: GainNode) => (() => void)) {
     if (!this.ctx || this.loops.has(key)) return;

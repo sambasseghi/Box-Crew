@@ -4,7 +4,7 @@ import { STAGE, groundAt } from './stage';
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
 export type PState = 'idle' | 'run' | 'air' | 'land' | 'attack' | 'special' | 'dodge' | 'ult' | 'busy'
-  | 'hitstun' | 'launch' | 'stunned' | 'dead' | 'respawn';
+  | 'hitstun' | 'launch' | 'stunned' | 'dead' | 'respawn' | 'cling';
 
 export interface Fx {
   rage: number; tired: number; mog: number; love: number; loveNext: number; sprint: number; still: number;
@@ -22,11 +22,13 @@ export interface Player {
   inv: number; freeze: number; drop: number; dodgeCd: number; specialCd: number;
   chain: number; lastLight: number; stunLeft: number; lastHitBy: number;
   fx: Fx; input: number; prev: number; buf: number; kos: number;
+  // feel: buffered actions and jumps, ledge grace, short hops, edge hang
+  actBuf: number; actBufT: number; jumpBuf: number; coyote: number; hop: boolean; clingUsed: number; clingCd: number;
 }
 
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean }
 
-export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce';
+export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab';
 export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number }
 
 export interface Game {
@@ -37,6 +39,8 @@ export interface Game {
 const G = 32, JUMP_V = 12, FPS = 60;
 export const MODE3D_FRAMES = 25 * FPS;
 const BOUNCE_V = 20.8, SOFT_BOUNCE_V = 7;
+const ACT = B.LIGHT | B.HEAVY | B.SPECIAL | B.ULT | B.DODGE;
+const EDGE_X = 13.02, CLING_FRAMES = 150;
 
 function newFx(): Fx {
   return { rage: 0, tired: 0, mog: 0, love: 0, loveNext: 1800 + Math.floor(Math.random() * 900), sprint: 0, still: 0,
@@ -52,6 +56,7 @@ export function createGame(entries: { id: number; name: string; char: CharId; te
     state: 'air', t: 0, move: '', hitIds: [], hitTimers: {}, anim: '', animStamp: 0, animDur: 0,
     inv: 0, freeze: 0, drop: 0, dodgeCd: 0, specialCd: 0, chain: 0, lastLight: 0, stunLeft: 0, lastHitBy: -1,
     fx: newFx(), input: 0, prev: 0, buf: 0, kos: 0,
+    actBuf: 0, actBufT: 0, jumpBuf: 0, coyote: 0, hop: false, clingUsed: 0, clingCd: 0,
   }));
   return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [] };
 }
@@ -168,7 +173,7 @@ const SPECIAL_ANIM: Record<CharId, string> = {
   sam: 'Sam_HaymakerCharge', ben: 'Ben_NoodleArms', dixon: 'Dixon_BikeCharge', praneel: 'Praneel_Copy', devan: 'Devan_BurgerBreak',
 };
 const ULT_ANIM: Record<CharId, [string, number]> = {
-  sam: ['Sam_Rage', 120], ben: ['Ben_MogStart', 62], dixon: ['Dixon_RockRiff', 70], praneel: ['Praneel_IdentityTheft', 70], devan: ['Devan_EarthquakeSlam', 190],
+  sam: ['Sam_Rage', 210], ben: ['Ben_MogStart', 62], dixon: ['Dixon_RockRiff', 70], praneel: ['Praneel_IdentityTheft', 70], devan: ['Devan_EarthquakeSlam', 190],
 };
 
 function doSpecial(g: Game, p: Player, c: CharId, asCopy = false) {
@@ -300,6 +305,7 @@ function stepPlayer(g: Game, p: Player) {
   if (p.specialCd > 0) p.specialCd--;
   if (p.chain > 0) p.chain--;
   if (p.drop > 0) p.drop--;
+  if (p.clingCd > 0) p.clingCd--;
   if (p.char === 'sam' && fx.rage === 1) { setState(p, 'busy', 'rageEnd'); p.animDur = 90; fx.tired = 90; }
   if (c === 'ben') { if (fx.love <= 0 && --fx.loveNext <= 0) { fx.love = 480; fx.loveNext = 1800 + Math.floor(Math.random() * 900); } }
 
@@ -319,9 +325,16 @@ function stepPlayer(g: Game, p: Player) {
   }
 
   const free = p.state === 'idle' || p.state === 'run' || p.state === 'air' || p.state === 'land' || p.state === 'respawn';
+  // attacks pressed slightly early still come out as soon as you are free
+  if (p.actBufT > 0 && --p.actBufT === 0) p.actBuf = 0;
+  if (!free && (pr & ACT)) { p.actBuf = pr & ACT; p.actBufT = 9; }
+  else if (free && p.state !== 'respawn' && p.actBuf) { pr |= p.actBuf; p.actBuf = 0; p.actBufT = 0; }
   const dirX = ((inp & B.RIGHT) ? 1 : 0) - ((inp & B.LEFT) ? 1 : 0);
   const in3d = g.mode3d > 0;
-  const jumpPressed = in3d ? (pr & B.JUMP) : (pr & (B.UP | B.JUMP));
+  const jumpKeys = in3d ? B.JUMP : (B.UP | B.JUMP);
+  const jumpPressed = (pr & jumpKeys) !== 0;
+  if (jumpPressed) p.jumpBuf = 7; else if (p.jumpBuf > 0) p.jumpBuf--;
+  if (p.grounded) p.coyote = 6; else if (p.coyote > 0) p.coyote--;
   const dirD = in3d ? (((inp & B.UP) ? 1 : 0) - ((inp & B.DOWN) ? 1 : 0)) : 0;
 
   if (p.state === 'respawn') {
@@ -371,6 +384,20 @@ function stepPlayer(g: Game, p: Player) {
     case 'ult': ultTick(g, p); break;
     case 'dodge': dodgeTick(g, p); break;
     case 'busy': p.vx *= 0.8; if (p.t >= p.animDur) toFree(p); break;
+    case 'cling': {
+      // hanging on the side of the garden, sliding down faster the longer you hold on
+      const out = p.x > 0 ? 1 : -1;
+      p.x = out * EDGE_X; p.vx = 0; p.facing = -out;
+      p.vy = -Math.min(4, 0.45 + p.t * 0.022);
+      if (jumpPressed) {
+        p.vy = JUMP_V * 1.12; p.vx = -out * 3.5; p.jumps = def.jumps - 1; p.clingCd = 20; p.jumpBuf = 0;
+        setState(p, 'air'); p.animStamp++;
+        g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 1 });
+      } else if ((pr & B.DOWN) || dirX === out || p.t > CLING_FRAMES || p.y < -2.9) {
+        setState(p, 'air'); p.clingCd = 40; p.vy = -2;
+      }
+      break;
+    }
     case 'hitstun': case 'launch': case 'stunned':
       if (p.state === 'launch') { p.vx *= 0.985; } else if (p.grounded) p.vx *= 0.85;
       if (--p.stunLeft <= 0) toFree(p);
@@ -381,15 +408,21 @@ function stepPlayer(g: Game, p: Player) {
   const control = p.state === 'idle' || p.state === 'run' || p.state === 'air' || p.state === 'land';
   if (control) {
     const target = dirX * runSpeed(p);
-    p.vx += (target - p.vx) * (p.grounded ? 0.3 : 0.09 * statScale.air(stats(p)) / 0.9);
+    const turning = p.grounded && dirX !== 0 && Math.sign(p.vx) === -dirX;
+    p.vx += (target - p.vx) * (p.grounded ? (turning ? 0.45 : 0.3) : 0.09 * statScale.air(stats(p)) / 0.9);
     if (in3d) p.vd += (dirD * runSpeed(p) * 0.8 - p.vd) * (p.grounded ? 0.3 : 0.1);
     if (dirX !== 0) p.facing = dirX;
     if (c === 'dixon' && p.grounded && dirX !== 0 && Math.abs(p.vx) > 4) fx.sprint = Math.min(160, fx.sprint + 1); else if (c === 'dixon' && dirX === 0) fx.sprint = 0;
-    if (jumpPressed) {
-      if (p.grounded) { p.vy = JUMP_V * (0.95 + 0.01 * stats(p).air); p.grounded = false; p.jumps = def.jumps - 1; setState(p, 'air'); g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 1 }); }
+    const groundJump = p.grounded || (p.coyote > 0 && p.jumps === def.jumps && p.vy <= 0);
+    if (jumpPressed || (p.jumpBuf > 0 && p.grounded)) {
+      p.jumpBuf = 0;
+      if (groundJump) { p.vy = JUMP_V * (0.95 + 0.01 * stats(p).air); p.grounded = false; p.coyote = 0; p.hop = !p.bot; p.jumps = def.jumps - 1; setState(p, 'air'); g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 1 }); }
       else if (p.jumps > 0) { p.vy = JUMP_V * 0.92; p.jumps--; setState(p, 'air'); p.animStamp++; g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 2 }); }
       else if (c === 'sam' && !fx.swimUsed) { fx.swimUsed = true; fx.swim = 36; p.vy = 10; p.vx = p.facing * 5; setState(p, 'air'); g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 3 }); }
     }
+    // let go of jump early for a short hop
+    if (p.hop && p.vy > 0 && !(inp & jumpKeys)) { p.vy *= 0.5; p.hop = false; }
+    if (p.vy <= 0) p.hop = false;
     if (!in3d && (pr & B.DOWN)) {
       if (p.grounded && p.onPlatform) { p.drop = 14; p.grounded = false; p.y -= 0.05; }
       else if (!p.grounded && p.vy < 6) p.vy = Math.min(p.vy, -15);
@@ -403,12 +436,19 @@ function stepPlayer(g: Game, p: Player) {
   if (c === 'praneel' && p.grounded && p.state === 'idle' && inp === 0) fx.still++; else if (inp !== 0 || p.state !== 'idle') fx.still = 0;
 
   // ---- physics
-  if (p.state !== 'respawn' && !(p.state === 'ult' && effChar(p) === 'devan' && p.t < 25)) p.vy -= G / FPS * (p.vy < 0 && (inp & B.DOWN) && !in3d ? 1.4 : 1);
+  if (p.state !== 'respawn' && p.state !== 'cling' && !(p.state === 'ult' && effChar(p) === 'devan' && p.t < 25)) p.vy -= G / FPS * (p.vy < 0 && (inp & B.DOWN) && !in3d ? 1.4 : 1);
   if (p.vy < -26) p.vy = -26;
   const px = p.x, py = p.y;
   p.x += p.vx / FPS; p.y += p.vy / FPS; p.d += p.vd / FPS;
   if (in3d) collide3d(p);
   land(g, p, px, py);
+  if (p.state === 'air' && !p.grounded && p.vy <= 0 && p.clingCd <= 0 && p.clingUsed < 2
+      && Math.abs(p.x) >= 12.9 && Math.abs(p.x) <= 13.8 && p.vx * Math.sign(p.x) < 2 && p.y < 0.4 && p.y > -2.8) {
+    p.x = Math.sign(p.x) * EDGE_X;
+    p.y = Math.min(p.y, -1.15); // hang by the hands just under the lip
+    setState(p, 'cling'); p.clingUsed++; p.vx = 0; p.vy = 0; p.hop = false;
+    g.events.push({ k: 'grab', x: p.x, y: p.y + 1, who: p.id });
+  }
 
   // ---- blast zones
   const b = STAGE.blast;
@@ -455,7 +495,7 @@ function land(g: Game, p: Player, px: number, py: number) {
   }
   if (p.grounded) {
     if (!wasGrounded) g.events.push({ k: 'land', x: p.x, y: p.y, who: p.id, big: fallV < -16 });
-    p.jumps = CHARS[effChar(p)].jumps; p.fx.swimUsed = false;
+    p.jumps = CHARS[effChar(p)].jumps; p.fx.swimUsed = false; p.clingUsed = 0;
     if (!wasGrounded && (p.state === 'air')) setState(p, 'land');
     if (p.state === 'launch' || p.state === 'hitstun') { if (p.vy <= 0 && p.stunLeft < 6) toFree(p); }
   } else if (p.state === 'idle' || p.state === 'run' || p.state === 'land') setState(p, 'air');
@@ -475,7 +515,7 @@ function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
     p.y = t.top; p.grounded = false; p.onPlatform = false;
     p.vy = soft ? SOFT_BOUNCE_V : Math.max(BOUNCE_V, -p.vy * 0.6);
     const def = CHARS[effChar(p)];
-    p.jumps = def.jumps - 1; p.fx.swimUsed = false;
+    p.jumps = def.jumps - 1; p.fx.swimUsed = false; p.hop = false;
     if (p.state === 'idle' || p.state === 'run' || p.state === 'land' || p.state === 'air') { setState(p, 'air'); p.animStamp++; }
     g.events.push({ k: 'bounce', x: t.x, y: t.top, who: p.id, n: soft ? 0 : 1 });
     return true;
@@ -496,11 +536,11 @@ function laserHits(g: Game, p: Player, beam: boolean) {
       const last = p.hitTimers[v.id] ?? -99;
       if (g.frame - last < 10) continue;
       p.hitTimers[v.id] = g.frame;
-      applyHit(g, p, v, { dmg: 3, base: 4, growth: 0.3, angle: 10 }, p.facing);
+      applyHit(g, p, v, { dmg: 3, base: 5.5, growth: 0.4, angle: 12 }, p.facing);
     } else {
       if (p.hitIds.includes(v.id)) continue;
       p.hitIds.push(v.id);
-      applyHit(g, p, v, { dmg: 8, base: 7, growth: 0.5, angle: 15 }, p.facing);
+      applyHit(g, p, v, { dmg: 8, base: 9.5, growth: 0.62, angle: 18 }, p.facing);
     }
   }
 }
@@ -532,6 +572,7 @@ function pickAnim(g: Game, p: Player) {
     case 'hitstun': name = pre + 'Hit'; dur = 18; break;
     case 'launch': name = pre + (p.t < 8 ? 'Launch' : 'Tumble'); break;
     case 'stunned': name = pre + 'Stunned'; break;
+    case 'cling': name = pre + 'Fall'; break;
   }
   const restart = p.t === 0 && (p.state === 'attack' || p.state === 'special' || p.state === 'dodge' || p.state === 'ult' || p.state === 'hitstun');
   if (name !== p.anim || restart) { p.anim = name; p.animStamp++; }

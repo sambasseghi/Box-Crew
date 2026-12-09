@@ -78,6 +78,7 @@ export class SoundDirector {
       case 'ult': sfx('ultStart', { x }); break;
       case 'jump': sfx(e.n === 3 ? 'swim' : e.n === 2 ? 'jump2' : 'jump', { x, v: e.who === localId ? 1 : 0.7 }); break;
       case 'land': sfx(e.big ? 'landBig' : 'land', { x, v: e.who === localId ? 1 : 0.7 }); break;
+      case 'grab': sfx('grab', { x }); sfx('slide', { x, delay: 0.05 }); break;
       case 'bounce': sfx(e.n === 0 ? 'bounceSoft' : e.n === 2 ? 'bellyBoing' : 'bounce', { x }); break;
     }
     void snap;

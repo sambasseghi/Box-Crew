@@ -6,6 +6,8 @@ import { Snap, PSnap, F } from '../game/snapshot';
 import { GameEvent } from '../game/sim';
 import { STAGE } from '../game/stage';
 import { engine } from '../audio/engine';
+import { Effects, TEX } from './fx';
+import { groundAt } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
 const MOVE_ANIMS = /_(Idle|Run|Sprint|Fall|Jump|Land|RageIdle|MogIdle)$/;
@@ -17,9 +19,9 @@ interface Model {
   action: THREE.AnimationAction | null; anim: string; stamp: number;
   bones: Map<string, THREE.Bone>; skinMats: any[]; toonMats: THREE.ShaderMaterial[];
   flash: number; sq: number; sqv: number; lean: number; spin: number;
+  clipT: number; shadow: THREE.Mesh; cz: number;
 }
 
-interface Fx { obj: THREE.Object3D; life: number; max: number; kind: string; vel?: THREE.Vector3; spin?: number; grow?: number }
 
 interface Tramp { group: THREE.Group; mat: THREE.Mesh; dip: number; vel: number; x: number }
 
@@ -29,8 +31,8 @@ export class View {
   camera = new THREE.PerspectiveCamera(32, 16 / 9, 0.1, 400);
   models = new Map<number, Map<CharId, Model>>();
   pos = new Map<number, THREE.Vector3>();
-  fx: Fx[] = [];
-  beams = new Map<number, THREE.Mesh>();
+  fx: Effects;
+  beams = new Map<number, THREE.Group>();
   clouds = new Map<number, THREE.Object3D>();
   tramps: Tramp[] = [];
   camPos = new THREE.Vector3(0, 4, 30);
@@ -39,8 +41,10 @@ export class View {
   // screen shake: trauma builds from impacts and fades out; rumble holds it up for a while
   trauma = 0; rumble = 0; rumbleAmt = 0; fovKick = 0; shakeT = 0;
   flashEl: HTMLDivElement;
-  private puffGeo = new THREE.SphereGeometry(1, 8, 6);
   private rockGeo = new THREE.DodecahedronGeometry(1, 0);
+  private shadowMat = new THREE.MeshBasicMaterial({ map: TEX.glow, color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false });
+  private shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
+  private beamTime = 0;
 
   constructor(public canvas: HTMLCanvasElement, public assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
@@ -50,6 +54,7 @@ export class View {
     const s = assets.sky;
     const toCss = (c: number[]) => '#' + new THREE.Color().setRGB(c[0], c[1], c[2]).getHexString();
     canvas.style.background = `linear-gradient(to top, ${toCss(s.low)} 0%, ${toCss(s.low)} 35%, ${toCss(s.high)} 100%)`;
+    this.fx = new Effects(this.scene, this.camera);
     this.flashEl = document.createElement('div');
     this.flashEl.className = 'screen-flash';
     document.body.appendChild(this.flashEl);
@@ -136,8 +141,11 @@ export class View {
           }
         }
       });
+      const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
+      shadow.renderOrder = 1;
+      this.scene.add(shadow);
       m = { root, mixer: new THREE.AnimationMixer(root), clips: t.clips, action: null, anim: '', stamp: -1, bones, skinMats, toonMats,
-        flash: 0, sq: 1, sqv: 0, lean: 0, spin: 0 };
+        flash: 0, sq: 1, sqv: 0, lean: 0, spin: 0, clipT: 0, shadow, cz: 0 };
       this.scene.add(root);
       byChar.set(c, m);
     }
@@ -148,7 +156,7 @@ export class View {
     if (p.anim === m.anim && p.stamp === m.stamp) return;
     const clip = m.clips.get(p.anim);
     const prevAnim = m.anim;
-    m.anim = p.anim; m.stamp = p.stamp;
+    m.anim = p.anim; m.stamp = p.stamp; m.clipT = 0;
     if (!clip) return;
     const a = m.mixer.clipAction(clip);
     a.reset();
@@ -163,8 +171,9 @@ export class View {
     m.action = a;
   }
 
+  // the loader strips dots from bone names, so eye.L is stored as eyeL
   private bone(m: Model, name: string, s: number) {
-    const b = m.bones.get(name);
+    const b = m.bones.get(THREE.PropertyBinding.sanitizeNodeName(name));
     if (b) b.scale.setScalar(s);
   }
 
@@ -172,7 +181,7 @@ export class View {
     if (!snap) {
       this.menuCamera(dt);
       this.stepTrampolines(dt);
-      this.stepFx(dt);
+      this.fx.update(dt);
       this.renderer.render(this.scene, this.camera);
       return;
     }
@@ -182,12 +191,13 @@ export class View {
     for (const p of snap.players) {
       const target = new THREE.Vector3(p.x, p.y, -p.d);
       let cur = this.pos.get(p.id);
-      if (!cur || target.distanceTo(cur) > 3) { cur = target.clone(); this.pos.set(p.id, cur); }
-      cur.lerp(target, 1 - Math.pow(0.0001, dt));
+      // positions arrive already smoothed (see net/interp), so draw them as they are
+      if (!cur) { cur = target.clone(); this.pos.set(p.id, cur); } else cur.copy(target);
       const show = !p.out && p.st !== 'dead';
       const m = this.model(p, p.eff);
       seen.add(p.id + ':' + p.eff);
       m.root.visible = show;
+      m.shadow.visible = false;
       if (!show) continue;
       alive.push(cur);
       this.pose(m, p, cur, dt);
@@ -195,13 +205,14 @@ export class View {
       // Praneel's Shadow: nearly invisible to everyone else, see-through to yourself
       const invis = (p.flags & F.INVIS) !== 0;
       setOpacity(m.root, invis ? (p.id === localId ? 0.35 : 0.0) : (p.flags & F.INV) && p.st === 'respawn' ? (Math.sin(performance.now() / 60) > 0 ? 1 : 0.4) : 1);
-      this.beam(p, cur);
+      this.beam(p, cur, dt);
       this.respawnCloud(p, cur);
       this.trail(p, cur, dt);
+      this.shadow(m, p, cur, snap.mode3d > 0);
     }
-    for (const [id, byChar] of this.models) for (const [c, m] of byChar) if (!seen.has(id + ':' + c)) m.root.visible = false;
+    for (const [id, byChar] of this.models) for (const [c, m] of byChar) if (!seen.has(id + ':' + c)) { m.root.visible = false; m.shadow.visible = false; }
     this.stepTrampolines(dt);
-    this.stepFx(dt);
+    this.fx.update(dt);
     this.gameCamera(alive, snap.mode3d > 0, dt);
     this.renderer.render(this.scene, this.camera);
   }
@@ -236,6 +247,7 @@ export class View {
     if (p.st === 'run') wantLean = Math.min(1, Math.abs(p.vx) / runBase) * 0.1;
     else if (p.st === 'air') wantLean = Math.max(-0.12, Math.min(0.12, p.vx * p.f * 0.012));
     else if (p.st === 'launch') wantLean = Math.max(-0.5, Math.min(0.5, -p.vy * 0.025));
+    else if (p.st === 'cling') wantLean = 0.35;
     m.lean += (wantLean - m.lean) * Math.min(1, dt * 9);
     m.root.quaternion.setFromAxisAngle(Y_AXIS, Math.PI / 2);
     const tilt = new THREE.Quaternion().setFromAxisAngle(Z_AXIS, -m.lean * p.f);
@@ -244,6 +256,17 @@ export class View {
     this.play(m, p);
     // run cycles keep pace with actual speed so feet don't slide
     if (m.action && /_(Run|Sprint)$/.test(p.anim)) m.action.timeScale = Math.max(0.6, Math.min(1.5, Math.abs(p.vx) / runBase));
+    if (!frozen) m.clipT += dt;
+    if (m.action && p.anim === 'Sam_Rage') {
+      // Sam's Rage runs 3.5s: the gaming and the raging are drawn out, the throw stays snappy
+      m.action.timeScale = 0;
+      m.action.time = rageClipTime(m.clipT);
+    }
+    // hanging fighters are drawn at the front corner of the wall, or the soil block would hide them
+    const wantZ = p.st === 'cling' && Math.abs(p.d) < 0.1 ? 3.05 : 0;
+    m.cz += (wantZ - m.cz) * Math.min(1, dt * 14);
+    m.root.position.z += m.cz;
+    if (p.st === 'cling') m.root.position.x += (p.x > 0 ? 1 : -1) * 0.12;
     m.mixer.update(frozen ? 0 : dt);
 
     // hit flash
@@ -253,17 +276,18 @@ export class View {
 
   private characterBits(m: Model, p: PSnap, localId: number) {
     if (p.eff === 'sam') {
-      const at = m.action ? m.action.time / (m.action.getClip().duration || 1) : 0;
       const inRageAnim = p.anim === 'Sam_Rage';
+      const at = m.action ? m.action.time / (m.action.getClip().duration || 1) : 0;
+      const rt = m.clipT; // real seconds into the Rage
       const angry = (p.flags & F.RAGE) !== 0 || inRageAnim || (p.anim === 'Sam_RageEnd' && at < 0.3);
       this.bone(m, 'face_angry', angry ? 1 : 0.0001);
       this.bone(m, 'face_normal', angry ? 0.0001 : 1);
-      const steamOn = (p.flags & F.RAGE) !== 0 || (inRageAnim && at > 0.62);
+      const steamOn = (p.flags & F.RAGE) !== 0 || (inRageAnim && rt > 1.88);
       this.bone(m, 'steam', steamOn ? 1 + 0.3 * Math.sin(performance.now() / 90) : 0.0001);
-      this.bone(m, 'rageprops', inRageAnim && at > 0.03 && at < 0.85 ? 1 : 0.0001);
-      this.bone(m, 'ctrlheld', inRageAnim && at > 0.08 && at < 0.55 ? 1 : 0.0001);
-      this.bone(m, 'swimfx', p.anim === 'Sam_Swim' ? 1 : 0.0001);
-      const red = (p.flags & F.RAGE) !== 0 || (inRageAnim && at > 0.62);
+      this.bone(m, 'rageprops', inRageAnim && rt > 0.1 && rt < 2.34 ? 1 : 0.0001);
+      this.bone(m, 'ctrlheld', inRageAnim && rt > 0.26 && rt < 1.74 ? 1 : 0.0001);
+      this.bone(m, 'swimfx', p.anim === 'Sam_Swim' || p.anim === 'Sam_Dive' ? 1 : 0.0001);
+      const red = (p.flags & F.RAGE) !== 0 || (inRageAnim && rt > 1.88);
       for (const mat of m.skinMats) mat.uniforms.color.value.setRGB(red ? 0.96 : 0.84, red ? 0.34 : 0.6, red ? 0.28 : 0.45);
     }
     if (p.eff === 'ben') {
@@ -286,44 +310,156 @@ export class View {
   private event(e: GameEvent, snap: Snap) {
     const who = this.modelFor(snap, e.who);
     const z = who ? -who.p.d : 0;
+    const col = who ? CHARS[who.p.eff].colour : '#ffffff';
     switch (e.k) {
       case 'hit': {
-        const dmg = e.dmg ?? 6;
+        const dmg = e.dmg ?? 6, heavy = dmg >= 10 || !!e.big;
         if (who) { who.m.flash = 1; who.m.sq = 0.82; }
-        this.spark(e.x, e.y, z, e.big ? 1.6 : dmg >= 10 ? 1.2 : 0.8);
-        this.shake(e.big ? 0.42 : dmg >= 10 ? 0.26 : 0.12);
+        const ang = who && (who.p.vx || who.p.vy) ? Math.atan2(who.p.vy, who.p.vx) : 0;
+        this.impact(e.x, e.y, z, e.big ? 1.6 : heavy ? 1.2 : 0.8, ang);
+        this.shake(e.big ? 0.42 : heavy ? 0.26 : 0.12);
         if (e.big) this.fovKick = Math.max(this.fovKick, 1.5);
         break;
       }
-      case 'clank': if (who) who.m.flash = 0.5; this.spark(e.x, e.y, z, 0.6, 0xbfe0ff); this.shake(0.08); break;
-      case 'ko': this.ring(e.x, e.y, 0, 0xffffff, 2.5, 0.45, 9, true); this.shake(0.6); this.flash(0.25); break;
-      case 'riff': this.ring(e.x, e.y + 0.6, z + 0.3, 0xff8c1a, 1, 1.2, 14); this.ring(e.x, e.y + 0.6, z + 0.3, 0xffd23f, 0.7, 1.0, 10); this.shake(0.35); break;
+      case 'clank':
+        if (who) who.m.flash = 0.5;
+        this.fx.glow(e.x, e.y, z + 0.6, { color: 0x7fc8ff, size: 1.8, life: 0.18 });
+        this.fx.star(e.x, e.y, z + 0.6, 0.9, 0.2, 0xcfe8ff);
+        for (let i = 0; i < 6; i++) { const a = Math.random() * Math.PI * 2; this.fx.fleck(e.x, e.y, z + 0.6, new THREE.Vector3(Math.cos(a) * 7, Math.sin(a) * 7, 0), { color: 0xbfe0ff }); }
+        this.shake(0.08);
+        break;
+      case 'ko': this.koBlast(e.x, e.y, col); break;
+      case 'riff': {
+        this.fx.shock(e.x, e.y + 0.6, z + 0.3, { color: 0xff8c1a, size: 12, life: 1.0, w: 0.05 });
+        this.fx.shock(e.x, e.y + 0.6, z + 0.3, { color: 0xffd23f, size: 8, life: 0.7 });
+        this.fx.glow(e.x, e.y + 1, z + 0.3, { color: 0xff8c1a, size: 5, life: 0.4 });
+        for (let i = 0; i < 12; i++) {
+          const a = (i / 12) * Math.PI * 2;
+          this.fx.fleck(e.x, e.y + 1.2, z + 0.4, new THREE.Vector3(Math.cos(a) * 5, Math.sin(a) * 5 + 1, 0), { tex: TEX.note, color: 0xffffff, additive: false, size: 0.45, life: 1.1, grav: -1 });
+        }
+        this.shake(0.35);
+        break;
+      }
       case 'slam': this.slam(e.x, e.y, z); break;
-      case 'heal': this.ring(e.x, e.y, z + 0.4, 0x5cff7a, 0.7, 0.7, 2); break;
-      case 'respawn': for (let i = 0; i < 8; i++) this.puff(e.x + (Math.random() - 0.5) * 1.5, e.y, z, 0.25, 0.6); break;
-      case 'ult':
-        if (who) who.m.flash = 0.7;
-        this.ring(e.x, e.y + 1, z + 0.3, 0xffffff, 0.6, 0.4, 6);
+      case 'heal': this.heal(e.x, e.y - 2, z); break;
+      case 'respawn':
+        this.fx.glow(e.x, e.y + 0.3, z, { color: 0xffffff, size: 3, life: 0.5 });
+        this.fx.shock(e.x, e.y, z, { color: 0xffffff, size: 3.5, life: 0.5 });
+        for (let i = 0; i < 8; i++) this.fx.puff(e.x + (Math.random() - 0.5) * 1.6, e.y, z, 0.55, 0.6, new THREE.Vector3((Math.random() - 0.5) * 2, 0.6, 0));
+        break;
+      case 'ult': {
+        if (who) who.m.flash = 0.8;
+        const y = e.y + 1;
+        this.fx.glow(e.x, y, z + 0.4, { color: col, size: 6, to: 9, life: 0.55 });
+        this.fx.glow(e.x, y, z + 0.4, { color: 0xffffff, size: 2.5, life: 0.3 });
+        this.fx.shock(e.x, y, z + 0.4, { color: col, size: 7, life: 0.6 });
+        for (let i = 0; i < 14; i++) {
+          const a = (i / 14) * Math.PI * 2 + Math.random() * 0.2;
+          this.fx.streak(e.x + Math.cos(a) * 0.6, y + Math.sin(a) * 0.6, z + 0.5, a, 3 + Math.random() * 2, 0.3, 0.45, i % 2 ? col : 0xffffff, 12);
+        }
         if (who?.p.eff === 'devan') { this.rumble = 0.9; this.rumbleAmt = 0.22; }
         else this.shake(0.15);
         break;
+      }
       case 'jump':
-        if (who && e.n === 1) { who.m.sq = 1.18; this.dust(e.x, e.y, z, 5, 0.18); }
-        if (who && e.n === 2) { who.m.sq = 1.12; this.ring(e.x, e.y + 0.1, z, 0xffffff, 0.35, 0.25, 3, false, true); }
+        if (who && e.n === 1) { who.m.sq = 1.18; this.dust(e.x, e.y, z, 4, 0.5, 2.2); }
+        if (who && e.n === 2) {
+          who.m.sq = 1.12;
+          this.fx.shock(e.x, e.y + 0.05, z, { color: 0xffffff, size: 2, life: 0.3, flat: true });
+          for (let i = 0; i < 3; i++) this.fx.puff(e.x + (i - 1) * 0.3, e.y - 0.1, z, 0.4, 0.4, new THREE.Vector3((i - 1) * 1.2, -1.5, 0));
+        }
+        if (who && e.n === 3) this.water(e.x, e.y + 0.5, z, who.p.f, 1);
         break;
       case 'land':
         if (who) who.m.sq = e.big ? 0.72 : 0.84;
-        this.dust(e.x, e.y, z, e.big ? 10 : 5, e.big ? 0.3 : 0.2);
-        if (e.big) this.shake(0.1);
+        this.dust(e.x, e.y, z, e.big ? 8 : 4, e.big ? 0.75 : 0.5, e.big ? 3.5 : 2.2);
+        if (e.big) { this.shake(0.1); this.fx.shock(e.x, e.y + 0.05, z, { color: 0xffffff, size: 2.6, life: 0.3, flat: true }); }
         break;
       case 'bounce': {
         if (who) who.m.sq = e.n === 0 ? 1.08 : 1.25;
         const t = this.tramps.find(tr => Math.abs(tr.x - e.x) < 0.1);
         if (t) t.vel -= e.n === 0 ? 3 : 9;
-        if (e.n === 2) this.ring(e.x, e.y, z + 0.3, 0x2fbf71, 0.6, 0.35, 4);
+        if (e.n === 1) { this.fx.shock(e.x, e.y + 0.05, z, { color: 0x7fb8ff, size: 2.4, life: 0.35, flat: true }); for (let i = 0; i < 6; i++) { const a = Math.PI / 2 + (Math.random() - 0.5); this.fx.streak(e.x + (Math.random() - 0.5), e.y + 0.4, z, a, 1.2, 0.12, 0.3, 0xffffff, 8); } }
+        if (e.n === 2) { this.fx.shock(e.x, e.y, z + 0.3, { color: 0x2fbf71, size: 3, life: 0.35 }); this.fx.star(e.x, e.y, z + 0.5, 0.9, 0.25, 0xd8ffe4); }
+        break;
+      }
+      case 'grab': {
+        const out = e.x > 0 ? 1 : -1;
+        for (let i = 0; i < 4; i++) this.fx.puff(e.x + out * 0.1, e.y - 0.2 + Math.random() * 0.4, z, 0.35, 0.45, new THREE.Vector3(out * (0.5 + Math.random()), (Math.random() - 0.3) * 1.5, 0), 0xe8dccb);
         break;
       }
     }
+  }
+
+  private impact(x: number, y: number, z: number, s: number, ang: number) {
+    const zz = z + 0.6;
+    this.fx.glow(x, y, zz, { color: 0xfff0b0, size: 2.4 * s, life: 0.18 });
+    this.fx.glow(x, y, zz, { color: 0xffffff, size: 1.0 * s, life: 0.1 });
+    this.fx.star(x, y, zz, 1.15 * s, 0.2 + s * 0.05);
+    if (s > 1) this.fx.star(x, y, zz, 0.8 * s, 0.16, 0xffe9a8);
+    const n = Math.round(3 + s * 3);
+    for (let i = 0; i < n; i++) {
+      const a = ang + (Math.random() - 0.5) * 1.1;
+      this.fx.streak(x + Math.cos(a) * 0.3 * s, y + Math.sin(a) * 0.3 * s, zz, a, (1.3 + Math.random()) * s, 0.16 * s, 0.18 + Math.random() * 0.08, 0xffffff, 11 * s);
+    }
+    for (let i = 0; i < Math.round(5 * s); i++) {
+      const a = ang + (Math.random() - 0.5) * 2.4, sp = (6 + Math.random() * 7) * s;
+      this.fx.fleck(x, y, zz, new THREE.Vector3(Math.cos(a) * sp, Math.sin(a) * sp, 0), { color: 0xfff2a8, size: 0.14, life: 0.3 + Math.random() * 0.15 });
+    }
+    if (s > 1) this.fx.shock(x, y, zz, { color: 0xfff2a8, size: 3 * s, life: 0.32 });
+  }
+
+  /** A KO: a blast of light in the fighter's colour where they left the screen. */
+  private koBlast(x0: number, y0: number, col: string) {
+    // pin the blast to the edge of what the camera can see, like Smash
+    const dist = Math.abs(this.camera.position.z);
+    const hh = Math.tan((this.camera.fov * Math.PI / 180) / 2) * dist, hw = hh * this.camera.aspect;
+    const cx = this.camera.position.x, cyy = this.camLook.y;
+    const x = Math.max(cx - hw * 0.94, Math.min(cx + hw * 0.94, x0)), y = Math.max(cyy - hh * 0.9, Math.min(cyy + hh * 0.9, y0));
+    this.shake(0.6); this.flash(0.3);
+    const toCentre = Math.atan2(3 - y, -x);
+    this.fx.streak(x, y, 0.5, toCentre, 30, 3.4, 0.75, col, 0);
+    this.fx.streak(x, y, 0.55, toCentre, 26, 1.2, 0.55, 0xffffff, 0);
+    this.fx.glow(x, y, 0.5, { color: col, size: 9, to: 13, life: 0.7 });
+    this.fx.glow(x, y, 0.55, { color: 0xffffff, size: 4.5, life: 0.35 });
+    this.fx.shock(x, y, 0.5, { color: 0xffffff, size: 9, life: 0.5 });
+    this.fx.shock(x, y, 0.5, { color: col, size: 14, life: 0.75, w: 0.05 });
+    this.fx.star(x, y, 0.6, 3.2, 0.35);
+    for (let i = 0; i < 20; i++) {
+      const a = (i / 20) * Math.PI * 2;
+      this.fx.streak(x, y, 0.55, a, 5 + Math.random() * 4, 0.45, 0.5, i % 2 ? col : 0xffffff, 18);
+    }
+    for (let i = 0; i < 34; i++) {
+      const a = Math.random() * Math.PI * 2, sp = 6 + Math.random() * 10;
+      this.fx.fleck(x, y, 0.6, new THREE.Vector3(Math.cos(a) * sp, Math.sin(a) * sp, 0), { color: [col, '#ffffff', '#ffd23f'][i % 3], size: 0.18, life: 1 + Math.random() * 0.5, grav: 9 });
+    }
+  }
+
+  private heal(x: number, y: number, z: number) {
+    const g = 0x5cff7a;
+    this.fx.glow(x, y + 1.2, z + 0.3, { color: g, size: 3, to: 4, life: 0.9, opacity: 0.7 });
+    this.fx.streak(x, y + 1.2, z + 0.3, Math.PI / 2, 4.2, 1.4, 0.9, g, 2);
+    this.fx.shock(x, y + 0.05, z, { color: g, size: 3.4, life: 0.8, flat: true });
+    for (let i = 0; i < 9; i++) {
+      this.fx.fleck(x + (Math.random() - 0.5) * 1.4, y + 0.3 + Math.random() * 1.2, z + 0.4,
+        new THREE.Vector3((Math.random() - 0.5) * 1.2, 1.6 + Math.random() * 1.6, 0),
+        { tex: TEX.plus, color: 0xffffff, additive: false, size: 0.38 + Math.random() * 0.2, life: 1 + Math.random() * 0.5, grav: -0.5 });
+    }
+    for (let i = 0; i < 16; i++) {
+      this.fx.fleck(x + (Math.random() - 0.5) * 1.6, y + Math.random() * 2, z + 0.4,
+        new THREE.Vector3((Math.random() - 0.5) * 0.6, 1 + Math.random() * 2.5, 0), { color: i % 2 ? g : 0xeaffef, size: 0.12, life: 0.9, grav: -0.3 });
+    }
+    this.fx.text(x, y + 2.7, z + 0.5, '+15', '#5cff7a', 1.2, 1.2);
+  }
+
+  /** Splashes for Sam's dive and swim. */
+  private water(x: number, y: number, z: number, f: number, amount: number) {
+    for (let i = 0; i < Math.round(16 * amount); i++) {
+      const v = new THREE.Vector3(f * (1 + Math.random() * 5) + (Math.random() - 0.5) * 3, 3 + Math.random() * 5, (Math.random() - 0.5) * 2);
+      this.fx.fleck(x, y, z + 0.3, v, { tex: TEX.drop, color: 0xffffff, additive: false, onTop: false, size: 0.15 + Math.random() * 0.12, life: 0.9, grav: 22 });
+    }
+    for (let i = 0; i < Math.round(4 * amount); i++) this.fx.puff(x + (Math.random() - 0.5), y - 0.2, z, 0.5, 0.5, new THREE.Vector3(f * Math.random() * 2, 0.8, 0), 0xbfe8ff);
+    this.fx.glow(x, y, z + 0.3, { color: 0x5cc8ff, size: 2.4, life: 0.3, onTop: false, opacity: 0.8 });
   }
 
   /** Devan's Earthquake Slam: the biggest moment in the game. */
@@ -332,18 +468,20 @@ export class View {
     this.rumble = 2.6; this.rumbleAmt = 0.75;
     this.fovKick = 5;
     this.flash(0.55);
-    this.ring(x, y + 0.05, z, 0xfff0c0, 0.9, 0.9, 16, false, false, true);
-    this.ring(x, y + 0.05, z, 0xffffff, 0.6, 0.6, 9, false, false, true);
-    this.ring(x, y + 0.08, z, 0xc8a070, 1.2, 1.4, 26, false, false, true);
-    this.dust(x, y, z, 26, 0.55, 9);
+    this.fx.glow(x, y + 0.5, z, { color: 0xfff0c0, size: 10, to: 16, life: 0.5 });
+    this.fx.shock(x, y + 0.08, z, { color: 0xfff0c0, size: 20, life: 0.9, flat: true });
+    this.fx.shock(x, y + 0.1, z, { color: 0xffffff, size: 11, life: 0.6, flat: true });
+    this.fx.shock(x, y + 0.12, z, { color: 0xd8a868, size: 30, life: 1.4, flat: true, w: 0.04 });
+    this.fx.shock(x, y + 1, z + 0.5, { color: 0xffffff, size: 9, life: 0.45 });
+    this.dust(x, y, z, 28, 1.3, 9);
+    for (let i = 0; i < 12; i++) { const a = i % 2 ? Math.PI : 0; this.fx.streak(x, y + 0.2 + Math.random() * 0.4, z + 0.5, a + (Math.random() - 0.5) * 0.3, 3 + Math.random() * 3, 0.3, 0.45, 0xffffff, 16); }
     for (let i = 0; i < 18; i++) {
       const mesh = new THREE.Mesh(this.rockGeo, new THREE.MeshBasicMaterial({ color: i % 3 ? 0x7a5a3c : 0x5b8f3a, transparent: true }));
-      const s = 0.08 + Math.random() * 0.16;
-      mesh.scale.setScalar(s);
+      mesh.scale.setScalar(0.08 + Math.random() * 0.16);
       mesh.position.set(x + (Math.random() - 0.5) * 1.5, y + 0.1, z + (Math.random() - 0.5) * 1.5);
       const a = Math.random() * Math.PI * 2, sp = 3 + Math.random() * 6;
       this.scene.add(mesh);
-      this.fx.push({ obj: mesh, life: 0, max: 1.4 + Math.random() * 0.5, kind: 'rock', vel: new THREE.Vector3(Math.cos(a) * sp, 7 + Math.random() * 8, Math.sin(a) * sp * 0.6), spin: (Math.random() - 0.5) * 20 });
+      this.fx.mesh(mesh, 1.4 + Math.random() * 0.5, new THREE.Vector3(Math.cos(a) * sp, 7 + Math.random() * 8, Math.sin(a) * sp * 0.6), 26, (Math.random() - 0.5) * 20);
     }
   }
 
@@ -356,138 +494,126 @@ export class View {
     el.style.transition = 'opacity .45s ease-out'; el.style.opacity = '0';
   }
 
-  // ---------------------------------------------------------------- effect builders
-  private spark(x: number, y: number, z: number, size: number, color = 0xfff2a8) {
-    const g = new THREE.CircleGeometry(0.45 * size, 10);
-    const pos = g.attributes.position as THREE.BufferAttribute;
-    for (let i = 1; i < pos.count; i++) if (i % 2 === 0) pos.setXYZ(i, pos.getX(i) * 0.3, pos.getY(i) * 0.3, 0);
-    const star = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, toneMapped: false, side: THREE.DoubleSide, depthTest: false }));
-    star.position.set(x, y, z + 0.6); star.rotation.z = Math.random() * Math.PI;
-    star.renderOrder = 10;
-    this.scene.add(star);
-    this.fx.push({ obj: star, life: 0, max: 0.16 + size * 0.06, kind: 'spark', grow: 1.6 });
-    const core = new THREE.Mesh(new THREE.CircleGeometry(0.18 * size, 12), new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, toneMapped: false, depthTest: false }));
-    core.position.set(x, y, z + 0.65); core.renderOrder = 11;
-    this.scene.add(core);
-    this.fx.push({ obj: core, life: 0, max: 0.1 + size * 0.04, kind: 'spark', grow: 2.2 });
-    // flecks flying out
-    for (let i = 0; i < Math.round(4 + size * 4); i++) {
-      const m = new THREE.Mesh(this.puffGeo, new THREE.MeshBasicMaterial({ color, transparent: true, toneMapped: false, depthTest: false }));
-      m.scale.setScalar(0.035 + Math.random() * 0.03); m.renderOrder = 10;
-      m.position.set(x, y, z + 0.6);
-      const a = Math.random() * Math.PI * 2, sp = (3 + Math.random() * 5) * size;
-      this.scene.add(m);
-      this.fx.push({ obj: m, life: 0, max: 0.25 + Math.random() * 0.15, kind: 'fleck', vel: new THREE.Vector3(Math.cos(a) * sp, Math.sin(a) * sp, 0) });
-    }
-  }
-
-  private ring(x: number, y: number, z: number, color: number, r: number, max: number, grow: number, faceCam = false, small = false, flat = false) {
-    const g = new THREE.RingGeometry(r * (small ? 0.75 : 0.82), r, 48);
-    const obj = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color, transparent: true, toneMapped: false, side: THREE.DoubleSide, depthWrite: false }));
-    if (flat || small) obj.rotation.x = -Math.PI / 2;
-    obj.position.set(Math.max(-19, Math.min(19, x)), Math.max(-5, Math.min(15, y)), z);
-    this.scene.add(obj);
-    this.fx.push({ obj, life: 0, max, kind: faceCam ? 'ringCam' : 'ring', grow });
-  }
-
-  private puff(x: number, y: number, z: number, size: number, max: number, vel?: THREE.Vector3) {
-    const m = new THREE.Mesh(this.puffGeo, new THREE.MeshBasicMaterial({ color: 0xf4efe6, transparent: true, opacity: 0.9, depthWrite: false }));
-    m.position.set(x, y + size * 0.6, z);
-    m.scale.setScalar(size);
-    this.scene.add(m);
-    this.fx.push({ obj: m, life: 0, max, kind: 'puff', vel: vel ?? new THREE.Vector3((Math.random() - 0.5) * 0.6, 0.5 + Math.random() * 0.5, 0), grow: 1.6 });
-  }
-
   private dust(x: number, y: number, z: number, n: number, size: number, speed = 2.2) {
     for (let i = 0; i < n; i++) {
       const dir = i % 2 ? 1 : -1, a = Math.random() * Math.PI * 2;
-      const v = new THREE.Vector3(dir * (0.5 + Math.random()) * speed, 0.3 + Math.random() * 0.8, Math.sin(a) * speed * 0.4);
-      this.puff(x + dir * 0.15, y, z, size * (0.6 + Math.random() * 0.6), 0.35 + Math.random() * 0.3, v);
+      const v = new THREE.Vector3(dir * (0.5 + Math.random()) * speed, 0.3 + Math.random() * 0.8, Math.sin(a) * speed * 0.3);
+      this.fx.puff(x + dir * 0.15, y + 0.15, z, size * (0.6 + Math.random() * 0.6), 0.4 + Math.random() * 0.3, v);
     }
   }
 
-  // speed lines behind launched players, dust behind Dixon's sprint
+  // speed streaks behind launched players, dust behind sprints, splashes behind Sam's dive
   private trailT = new Map<number, number>();
+  private animSeen = new Map<number, string>();
   private trail(p: PSnap, cur: THREE.Vector3, dt: number) {
+    const started = this.animSeen.get(p.id) !== p.anim + p.stamp;
+    if (started) {
+      this.animSeen.set(p.id, p.anim + p.stamp);
+      if (p.anim === 'Sam_Dive') this.water(cur.x, cur.y + 0.4, cur.z, p.f, 1);
+      if (p.anim === 'Praneel_Vanish') for (let i = 0; i < 6; i++) this.fx.puff(cur.x, cur.y + 0.3 + Math.random(), cur.z, 0.6, 0.5, new THREE.Vector3((Math.random() - 0.5) * 2, 0.4, 0), 0x6a4a8a);
+      if (p.anim === 'Dixon_Cloud') for (let i = 0; i < 8; i++) this.fx.puff(cur.x + (Math.random() - 0.5), cur.y + 0.4 + Math.random(), cur.z, 0.8, 0.9, new THREE.Vector3((Math.random() - 0.5) * 1.5, 0.3, 0), 0xe8f0f4);
+    }
     const t = (this.trailT.get(p.id) ?? 0) + dt;
-    const fast = p.st === 'launch' && Math.hypot(p.vx, p.vy) > 9;
-    const sprint = p.anim === 'Dixon_Sprint' || (p.st === 'dodge' && p.eff === 'sam');
-    if ((fast && t > 0.03) || (sprint && t > 0.07)) {
+    const speed = Math.hypot(p.vx, p.vy);
+    const fast = p.st === 'launch' && speed > 9;
+    const sprint = p.anim === 'Dixon_Sprint';
+    if (p.st === 'cling' && t > 0.09) {
       this.trailT.set(p.id, 0);
-      if (fast) this.puff(cur.x, cur.y + 0.6, cur.z, 0.16, 0.3, new THREE.Vector3(-p.vx * 0.05, -p.vy * 0.05, 0));
-      else this.puff(cur.x - p.f * 0.3, cur.y, cur.z, 0.14, 0.35, new THREE.Vector3(-p.f * 1.2, 0.6, 0));
+      const out = p.x > 0 ? 1 : -1;
+      this.fx.puff(cur.x - out * 0.02, cur.y + 1.3, cur.z + 0.2, 0.28, 0.5, new THREE.Vector3(out * 0.6, 0.4, 0), 0xe8dccb);
+      return;
+    }
+    const dive = p.anim === 'Sam_Dive';
+    if ((fast && t > 0.025) || (sprint && t > 0.07) || (dive && t > 0.05)) {
+      this.trailT.set(p.id, 0);
+      if (fast) {
+        const a = Math.atan2(p.vy, p.vx);
+        this.fx.streak(cur.x - Math.cos(a) * 0.5, cur.y + 0.7 - Math.sin(a) * 0.5, cur.z, a, 1.6, 0.22, 0.25, 0xffffff, 0);
+        if (Math.random() < 0.3) this.fx.puff(cur.x, cur.y + 0.6, cur.z, 0.35, 0.35, new THREE.Vector3(-p.vx * 0.05, -p.vy * 0.05, 0));
+      } else if (dive) this.water(cur.x, cur.y + 0.3, cur.z, -p.f, 0.25);
+      else this.fx.puff(cur.x - p.f * 0.3, cur.y + 0.1, cur.z, 0.35, 0.4, new THREE.Vector3(-p.f * 1.2, 0.6, 0));
     } else this.trailT.set(p.id, t);
   }
 
-  private stepFx(dt: number) {
-    this.fx = this.fx.filter(f => {
-      f.life += dt;
-      const t = Math.min(1, f.life / f.max);
-      const mesh = f.obj as THREE.Mesh;
-      const m = mesh.material as THREE.MeshBasicMaterial;
-      switch (f.kind) {
-        case 'spark': m.opacity = 1 - t; f.obj.scale.setScalar(1 + t * (f.grow ?? 1.5)); f.obj.lookAt(this.camera.position); break;
-        case 'fleck': f.obj.position.addScaledVector(f.vel!, dt); f.vel!.multiplyScalar(1 - dt * 6); m.opacity = 1 - t; break;
-        case 'ring': case 'ringCam': {
-          m.opacity = 1 - t * t;
-          const s = 1 + (1 - Math.pow(1 - t, 2.5)) * (f.grow ?? 3);
-          f.obj.scale.setScalar(s);
-          if (f.kind === 'ringCam') f.obj.lookAt(this.camera.position);
-          break;
-        }
-        case 'puff': {
-          f.obj.position.addScaledVector(f.vel!, dt); f.vel!.multiplyScalar(1 - dt * 3);
-          const base = f.obj.userData.base ?? (f.obj.userData.base = f.obj.scale.x);
-          f.obj.scale.setScalar(base * (1 + t * (f.grow ?? 1)));
-          m.opacity = 0.9 * (1 - t);
-          break;
-        }
-        case 'rock': {
-          f.vel!.y -= 26 * dt;
-          f.obj.position.addScaledVector(f.vel!, dt);
-          f.obj.rotation.x += f.spin! * dt; f.obj.rotation.y += f.spin! * dt * 0.7;
-          if (f.obj.position.y < 0.05 && f.vel!.y < 0) { f.obj.position.y = 0.05; f.vel!.y *= -0.35; f.vel!.x *= 0.6; f.vel!.z *= 0.6; }
-          m.opacity = t > 0.7 ? (1 - t) / 0.3 : 1;
-          break;
-        }
-      }
-      if (f.life >= f.max) {
-        this.scene.remove(f.obj);
-        if (mesh.geometry !== this.puffGeo && mesh.geometry !== this.rockGeo) mesh.geometry.dispose();
-        m.dispose();
-        return false;
-      }
-      return true;
-    });
+  // ---------------------------------------------------------------- shadows
+  private shadow(m: Model, p: PSnap, cur: THREE.Vector3, in3d: boolean) {
+    const d = -cur.z;
+    let sy = -Infinity;
+    const gy = groundAt(cur.x);
+    if (gy !== null && cur.y >= gy - 0.3 && (!in3d || (d >= STAGE.depth.front && d <= STAGE.depth.back + 0.5))) sy = gy;
+    for (const pl of STAGE.platforms) if (cur.x >= pl.x0 && cur.x <= pl.x1 && cur.y >= pl.y - 0.05 && pl.y > sy && (!in3d || (d >= pl.d0 && d <= pl.d1))) sy = pl.y;
+    for (const t of STAGE.trampolines) if (Math.abs(cur.x - t.x) < t.r * 0.85 && cur.y >= t.top - 0.1 && t.top > sy) sy = t.top - 0.06;
+    if (sy === -Infinity || p.st === 'cling') { m.shadow.visible = false; return; }
+    const k = Math.max(0, 1 - (cur.y - sy) / 7);
+    m.shadow.visible = k > 0.05;
+    m.shadow.position.set(cur.x, sy + 0.03, cur.z);
+    const w = CHARS[p.eff].width * 1.8 * (0.45 + 0.55 * k);
+    m.shadow.scale.set(w, 1, w * 0.6);
   }
 
-  // ---------------------------------------------------------------- beams and clouds
-  private beam(p: PSnap, cur: THREE.Vector3) {
+  // ---------------------------------------------------------------- Ben's beam: one neon beam, white core and blue glow
+  private beam(p: PSnap, cur: THREE.Vector3, dt: number) {
     let b = this.beams.get(p.id);
-    const on = (p.flags & (F.LASER | F.BEAM)) !== 0 && p.eff === 'ben';
+    const on = (p.flags & (F.LASER | F.BEAM)) !== 0 && p.eff === 'ben' && !p.out && p.st !== 'dead';
     if (!b) {
-      const g = new THREE.CylinderGeometry(1, 1, 1, 16, 1, true);
-      g.rotateZ(Math.PI / 2); g.translate(0.5, 0, 0);
-      const outer = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x1f6bff, transparent: true, opacity: 0.55, depthWrite: false, toneMapped: false }));
-      const core = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0xbfe6ff, toneMapped: false }));
-      core.scale.set(1, 0.4, 0.4); outer.add(core);
-      b = outer; this.beams.set(p.id, b); this.scene.add(b);
+      b = new THREE.Group();
+      const mat = new THREE.ShaderMaterial({
+        uniforms: { time: { value: 0 }, glow: { value: new THREE.Color(0x2a7dff) }, alpha: { value: 1 } },
+        vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
+        fragmentShader: `uniform float time; uniform vec3 glow; uniform float alpha; varying vec2 vUv;
+          void main() {
+            float v = abs(vUv.y - 0.5) * 2.0;
+            float core = exp(-v * v * 70.0);
+            float inner = exp(-v * v * 12.0);
+            float outer = exp(-v * v * 3.0);
+            float flow = 0.82 + 0.18 * sin(vUv.x * 140.0 - time * 45.0);
+            float ends = smoothstep(0.0, 0.015, vUv.x) * (1.0 - smoothstep(0.8, 1.0, vUv.x));
+            vec3 col = glow * (outer * 0.5 + inner * 0.95) * flow + vec3(1.0) * core * 1.3 + vec3(0.6, 0.85, 1.0) * inner * 0.25;
+            float a = clamp(outer * 0.75 + core, 0.0, 1.0) * alpha * ends;
+            gl_FragColor = vec4(col, a);
+          }`,
+        transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, side: THREE.DoubleSide,
+      });
+      const geo = new THREE.PlaneGeometry(1, 1).translate(0.5, 0, 0);
+      const a = new THREE.Mesh(geo, mat), c = new THREE.Mesh(geo, mat);
+      c.rotation.x = Math.PI / 2;
+      b.add(a, c);
+      const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0x9fd0ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      this.scene.add(flare, core);
+      b.userData = { mat, flare, core, sparkT: 0 };
+      this.beams.set(p.id, b); this.scene.add(b);
     }
-    b.visible = on;
+    const u = b.userData as { mat: THREE.ShaderMaterial; flare: THREE.Sprite; core: THREE.Sprite; sparkT: number };
+    b.visible = on; u.flare.visible = on; u.core.visible = on;
     if (!on) return;
-    const w = 0.07 + 0.015 * Math.sin(performance.now() / 30);
-    b.position.set(cur.x + p.f * 0.35, cur.y + 1.55, cur.z);
-    b.scale.set(18 * p.f, w * 2, w * 2);
+    this.beamTime += dt;
+    u.mat.uniforms.time.value = this.beamTime;
+    const strong = (p.flags & F.BEAM) !== 0;
+    const w = (strong ? 0.85 : 0.6) * (1 + 0.08 * Math.sin(this.beamTime * 60) + 0.05 * Math.sin(this.beamTime * 23));
+    const ox = cur.x + p.f * 0.3, oy = cur.y + 1.55;
+    b.position.set(ox, oy, cur.z + 0.05);
+    b.scale.set(18 * p.f, w, w);
+    const fs = (strong ? 1.6 : 1.2) * (1 + 0.12 * Math.sin(this.beamTime * 50));
+    u.flare.position.set(ox, oy, cur.z + 0.1); u.flare.scale.setScalar(fs);
+    u.core.position.set(ox, oy, cur.z + 0.12); u.core.scale.setScalar(fs * 0.45);
+    u.sparkT += dt;
+    if (u.sparkT > 0.03) {
+      u.sparkT = 0;
+      const along = 1 + Math.random() * 14;
+      this.fx.fleck(ox + p.f * along, oy + (Math.random() - 0.5) * 0.2, cur.z + 0.1, new THREE.Vector3(p.f * 2, (Math.random() - 0.5) * 3, 0), { color: Math.random() < 0.5 ? 0xbfe6ff : 0x2a7dff, size: 0.12, life: 0.25 });
+    }
   }
 
   private respawnCloud(p: PSnap, cur: THREE.Vector3) {
     let c = this.clouds.get(p.id);
     if (!c) {
       c = new THREE.Group();
-      const mat = new THREE.MeshBasicMaterial({ color: 0xffffff });
-      for (let i = 0; i < 5; i++) {
-        const s = new THREE.Mesh(new THREE.SphereGeometry(0.35 + (i % 2) * 0.1, 12, 8), mat);
-        s.position.set((i - 2) * 0.35, 0, 0); s.scale.y = 0.6; c.add(s);
+      for (let i = 0; i < 6; i++) {
+        const s = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.puff, transparent: true, depthWrite: false }));
+        s.position.set((i - 2.5) * 0.32, (i % 2) * 0.1, (i % 3) * 0.02);
+        s.scale.setScalar(0.55 + (i % 2) * 0.15);
+        c.add(s);
       }
       this.clouds.set(p.id, c); this.scene.add(c);
     }
@@ -504,7 +630,8 @@ export class View {
       cz = pts.reduce((a, p) => a + p.z, 0) / pts.length;
     }
     const cx = Math.max(-11, Math.min(11, (minX + maxX) / 2));
-    const cy = Math.max(1.2, Math.min(8, (minY + maxY) / 2 + 1));
+    // follow fighters down the side of the garden now the fall zone is lower
+    const cy = Math.max(minY < -0.5 ? Math.max(-4, minY + 2) : 1.2, Math.min(8, (minY + maxY) / 2 + 1));
     const width = Math.max(15, maxX - minX + 9);
     const height = Math.max(8, maxY - minY + 6);
     const vfov = 32 * Math.PI / 180;
@@ -545,15 +672,34 @@ export class View {
     this.camera.lookAt(0, 2.5, 2);
     if (this.camera.fov !== 32) { this.camera.fov = 32; this.camera.updateProjectionMatrix(); }
     this.trauma = 0; this.rumble = 0;
-    for (const byChar of this.models.values()) for (const m of byChar.values()) m.root.visible = false;
-    for (const b of this.beams.values()) b.visible = false;
+    for (const byChar of this.models.values()) for (const m of byChar.values()) { m.root.visible = false; m.shadow.visible = false; }
+    for (const b of this.beams.values()) { b.visible = false; b.userData.flare.visible = false; b.userData.core.visible = false; }
     for (const c of this.clouds.values()) c.visible = false;
   }
 
   clearPlayers() {
-    for (const byChar of this.models.values()) for (const m of byChar.values()) { this.scene.remove(m.root); m.mixer.stopAllAction(); }
+    for (const byChar of this.models.values()) for (const m of byChar.values()) { this.scene.remove(m.root); this.scene.remove(m.shadow); m.mixer.stopAllAction(); }
+    for (const b of this.beams.values()) { b.visible = false; b.userData.flare.visible = false; b.userData.core.visible = false; }
     this.models.clear(); this.pos.clear();
   }
 }
 
 export const charColour = (c: CharId) => CHARS[c].colour;
+
+// Sam's Rage clip is 2s; it plays over 3.5s. Each row maps real seconds onto a stretch of the clip.
+const RAGE_SEGMENTS: [number, number, number][] = [
+  [0.0, 0.8, 1.3],    // playing the game, drawn out
+  [0.8, 0.96, 0.3],   // realising he has lost
+  [0.96, 1.62, 0.66], // the throw, at full speed
+  [1.62, 2.0, 0.38],  // raging, shaken three times over
+  [1.62, 2.0, 0.38],
+  [1.62, 2.0, 0.48],
+];
+function rageClipTime(real: number): number {
+  let t = real;
+  for (const [a, b, len] of RAGE_SEGMENTS) {
+    if (t <= len) return a + (b - a) * (t / len);
+    t -= len;
+  }
+  return 2.0;
+}

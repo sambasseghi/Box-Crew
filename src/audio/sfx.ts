@@ -108,10 +108,12 @@ const R: Record<string, Recipe> = {
   heal: ({ t, pan, v }) => [76, 81, 88, 93].forEach((m, i) => E.osc({ t: t + i * 0.06, pan, f: mtof(m), dur: 0.4, vol: 0.08 * v, verb: 0.5 })),
 
   // ---------------- dodges
-  dive: ({ t, pan, v }) => { R.swingHeavy({ t, pan, p: 1.2, v: v * 0.8 }); E.noise({ t: t + 0.15, pan, f: 1100, q: 1, dur: 0.35, vol: 0.12 * v }); },
+  dive: ({ t, pan, v }) => { R.swingHeavy({ t, pan, p: 1.2, v: v * 0.7 }); R.swim({ t: t + 0.02, pan, p: 1, v }); E.noise({ t: t + 0.18, pan, type: 'lowpass', f: 1800, f2: 600, dur: 0.4, vol: 0.12 * v, trem: [16, 0.5] }); },
   paper: ({ t, pan, v }) => { E.noise({ t, pan, type: 'highpass', f: 2000, f2: 5500, dur: 0.12, vol: 0.14 * v }); E.noise({ t: t + 0.13, pan, type: 'highpass', f: 5500, f2: 2000, dur: 0.12, vol: 0.12 * v }); },
   vape: ({ t, pan, v }) => { E.noise({ t, pan, type: 'lowpass', f: 900, f2: 280, dur: 0.7, vol: 0.25 * v, a: 0.05 }); E.noise({ t, pan, type: 'highpass', f: 5000, dur: 0.5, vol: 0.04 * v, a: 0.05 }); },
   vanish: ({ t, pan, v }) => { E.osc({ t, pan, f: 1800, f2: 300, dur: 0.15, vol: 0.1 * v }); E.osc({ t: t + 0.1, pan, type: 'triangle', f: 300, f2: 1800, dur: 0.13, vol: 0.08 * v }); },
+  grab: ({ t, pan, v }) => { E.noise({ t, pan, type: 'lowpass', f: 1400, dur: 0.06, vol: 0.25 * v }); E.osc({ t, pan, f: 220, f2: 160, dur: 0.06, vol: 0.12 * v }); },
+  slide: ({ t, pan, v }) => E.noise({ t, pan, f: 1200, q: 0.8, dur: 1.6, vol: 0.06 * v, a: 0.2, trem: [11, 0.5] }),
   hup: ({ t, pan, v }) => E.osc({ t, pan, f: 170, f2: 120, dur: 0.12, vol: 0.18 * v }),
 
   // ---------------- hits
@@ -143,10 +145,46 @@ const R: Record<string, Recipe> = {
     [57, 64, 69].forEach(m => E.osc({ t, pan, type: 'sawtooth', f: mtof(m), dur: 0.7, vol: 0.06 * v, lp: 300, lp2: 3500, a: 0.02 }));
     E.noise({ t, pan, type: 'highpass', f: 4000, dur: 0.55, vol: 0.14 * v, a: 0.45 });
   },
+  // Sam's Rage, 3.5 seconds: button mashing, his game's losing jingle, the throw, the controller
+  // smashing into the wall, then a full rage yell and steam
   rage: ({ t, pan, v }) => {
-    E.osc({ t: t + 0.1, pan, type: 'sawtooth', f: 78, f2: 55, dur: 1.3, vol: 0.22 * v, drive: 4, lp: 1000, vib: [28, 7], a: 0.06 });
-    E.noise({ t: t + 0.1, pan, f: 420, q: 0.8, dur: 1.1, vol: 0.25 * v, a: 0.08, trem: [24, 0.6] });
-    E.noise({ t: t + 1.3, pan, type: 'highpass', f: 4500, dur: 1.6, vol: 0.12 * v, a: 0.1 });
+    for (let i = 0; i < 16; i++) R.mash({ t: t + 0.3 + i * 0.058 + Math.random() * 0.03, pan, p: 1, v });
+    R.gameOver({ t: t + 1.12, pan, p: 1, v });
+    R.swingHeavy({ t: t + 1.62, pan, p: 0.85, v });
+    R.smash({ t: t + 1.8, pan: pan + 0.15, p: 1, v });
+    R.rageYell({ t: t + 1.9, pan, p: 1, v });
+    E.noise({ t: t + 2.15, pan, type: 'highpass', f: 4500, dur: 1.4, vol: 0.13 * v, a: 0.15, trem: [9, 0.4] });
+  },
+  mash: ({ t, pan, v }) => { E.noise({ t, pan, f: 3200 + Math.random() * 1200, q: 2.5, dur: 0.018, vol: 0.06 * v }); E.osc({ t, pan, type: 'square', f: 900, dur: 0.012, vol: 0.012 * v }); },
+  gameOver: ({ t, pan, v }) => {
+    // a sad little tune from the TV speaker
+    const notes: [number, number, number][] = [[0, 67, 0.2], [0.24, 66, 0.2], [0.48, 65, 0.2], [0.72, 64, 0.75]];
+    for (const [d, m, len] of notes) {
+      E.osc({ t: t + d, pan: pan - 0.2, type: 'square', f: mtof(m), dur: len, vol: 0.07 * v, lp: 2800, hp: 450, hold: len * 0.7, vib: d > 0.7 ? [6, 9] : undefined });
+      E.osc({ t: t + d, pan: pan - 0.2, type: 'square', f: mtof(m - 12), dur: len, vol: 0.035 * v, lp: 1600, hp: 300, hold: len * 0.7 });
+    }
+    E.noise({ t: t + 0.72, pan: pan - 0.2, f: 900, f2: 200, dur: 0.6, vol: 0.05 * v });
+  },
+  smash: ({ t, pan, v }) => {
+    // plastic cracking against the wall, then the bits clattering down
+    E.osc({ t, pan, f: 150, f2: 55, dur: 0.18, vol: 0.55 * v });
+    E.noise({ t, pan, type: 'lowpass', f: 1000, dur: 0.12, vol: 0.45 * v });
+    E.noise({ t, pan, type: 'highpass', f: 2600, dur: 0.06, vol: 0.55 * v });
+    E.osc({ t, pan, type: 'square', f: 1500, f2: 420, dur: 0.05, vol: 0.07 * v, lp: 4000 });
+    [0.11, 0.2, 0.27, 0.33, 0.38].forEach((d, i) => {
+      E.noise({ t: t + d, pan: pan + (Math.random() - 0.5) * 0.3, f: 2200 + Math.random() * 2200, q: 3, dur: 0.03, vol: (0.22 - i * 0.035) * v });
+      E.osc({ t: t + d, pan, type: 'triangle', f: 700 + Math.random() * 900, dur: 0.03, vol: (0.06 - i * 0.01) * v });
+    });
+  },
+  rageYell: ({ t, pan, v }) => {
+    // "AAARGH": a strained voice with an "ah" vowel, rising then cracking down
+    E.voice({ t, pan, dur: 1.45, vol: 0.42 * v, a: 0.05, drive: 5, breath: 0.25, vib: [7, 9], verb: 0.25,
+      pitch: [[0, 150], [0.12, 245], [0.7, 265], [1.1, 230], [1.45, 120]],
+      formants: [[760, 9, 1], [1150, 10, 0.75], [2500, 12, 0.35], [3400, 12, 0.15]] });
+    E.voice({ t: t + 0.02, pan, dur: 1.4, vol: 0.2 * v, drive: 3, vib: [26, 6],
+      pitch: [[0, 75], [0.15, 120], [1.1, 112], [1.4, 60]],
+      formants: [[500, 6, 1], [900, 7, 0.6]] });
+    E.osc({ t: t + 0.05, pan, type: 'sawtooth', f: 70, f2: 52, dur: 1.4, vol: 0.12 * v, drive: 4, lp: 900, vib: [28, 7], a: 0.08 });
   },
   rageEnd: ({ t, pan, v }) => { E.osc({ t, pan, type: 'sawtooth', f: 300, f2: 80, dur: 0.8, vol: 0.09 * v, lp: 1200 }); E.noise({ t, pan, type: 'lowpass', f: 1200, f2: 300, dur: 0.6, vol: 0.12 * v }); },
   mog: ({ t, pan, v }) => {

@@ -11,6 +11,7 @@ import { engine } from './audio/engine';
 import { music } from './audio/music';
 import { sfx } from './audio/sfx';
 import { SoundDirector } from './audio/director';
+import { SnapBuffer, blendFrames } from './net/interp';
 import { settingsHtml, bindSettings } from './ui/settings';
 
 const director = new SoundDirector();
@@ -28,6 +29,8 @@ const S = {
   lobby: null as LobbyState | null,
   game: null as Game | null,
   snap: null as Snap | null,
+  prevSnap: null as Snap | null,
+  buf: new SnapBuffer(),
   pendingEvents: [] as GameEvent[],
   pendingEventsNet: [] as GameEvent[],
   remoteInputs: {} as Record<number, number>,
@@ -160,7 +163,7 @@ async function joinRoom(code: string) {
     if (m.t === 'welcome') S.localId = m.you;
     else if (m.t === 'lobby') { S.lobby = m.lobby; if (!S.inMatch) lobbyScreen(); }
     else if (m.t === 'start') startMatchView();
-    else if (m.t === 'snap') { S.snap = m.s; S.pendingEvents.push(...m.s.events); }
+    else if (m.t === 'snap') { S.snap = m.s; S.buf.push(m.s); S.pendingEvents.push(...m.s.events); }
     else if (m.t === 'back') { endMatchView(); lobbyScreen(); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
   };
@@ -279,7 +282,7 @@ function practicePick() {
 // ------------------------------------------------------------ match view
 
 function startMatchView() {
-  S.inMatch = true; S.snap = null; S.pendingEvents = []; S.paused = false;
+  S.inMatch = true; S.snap = null; S.prevSnap = null; S.buf.clear(); S.pendingEvents = []; S.paused = false;
   view.clearPlayers();
   director.reset();
   music.play('match');
@@ -386,8 +389,10 @@ function simulate(now: number) {
       for (const k in S.remoteInputs) inputs[k] = S.remoteInputs[k] | (S.remoteTaps[k] ?? 0);
       S.remoteTaps = {};
       if (S.mode === 'practice') for (const p of S.game.players) if (p.bot) inputs[p.id] = botInput(S.game, p);
+      S.prevSnap = S.snap;
       step(S.game, inputs);
       input.consume();
+      S.snap = snapshot(S.game, []);
       if (drawing) S.pendingEvents.push(...S.game.events);
       if (S.mode === 'host') {
         S.pendingEventsNet.push(...S.game.events);
@@ -398,7 +403,7 @@ function simulate(now: number) {
         }
       }
     }
-    S.snap = snapshot(S.game, []);
+    if (!S.snap) S.snap = snapshot(S.game, []);
   } else acc = 0;
   if (S.inMatch && S.mode === 'client' && S.client) {
     const i = input.get();
@@ -411,7 +416,12 @@ function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
   simulate(now);
   if (S.inMatch && S.snap) {
-    const snap = { ...S.snap, events: S.pendingEvents };
+    for (const e of S.pendingEvents) if (e.k === 'ult' && S.hud) {
+      const p = S.snap.players.find(q => q.id === e.who);
+      if (p) S.hud.cutIn(p.eff, p.name);
+    }
+    const smooth = S.mode === 'client' ? (S.buf.sample(dt, S.localId) ?? S.snap) : blendFrames(S.prevSnap, S.snap, acc / STEP);
+    const snap = { ...smooth, events: S.pendingEvents };
     director.update(S.snap, S.pendingEvents, S.localId, S.paused ? 0 : dt);
     view.update(snap, S.paused ? 0 : dt, S.localId);
     S.pendingEvents = [];

@@ -26,7 +26,7 @@ For testing without internet, run a local PeerJS server and add `?peer=127.0.0.1
 | Action | Keys |
 | --- | --- |
 | Move | A D or arrows |
-| Jump | W, Up or Space |
+| Jump | W, Up or Space. Tap for a short hop, hold for a full jump |
 | Drop through or fast fall | S or Down |
 | Light attack | J |
 | Heavy attack | K |
@@ -41,6 +41,8 @@ In 3D mode, W and S move in depth and Space jumps.
 ## Rules
 
 The trampoline on the lawn throws you up to the pergola or the treehouse. Hold down on it for a small hop instead.
+
+If you get knocked off, touching the side of the garden lets you hang on and slowly slide down. Jump to climb back. You can hang twice before you need to land again, for about two seconds each time.
 
 
 Everyone starts on 100 health. The lower your health, the further hits send you. You lose a life at zero health or if you fly past the edge of the screen. Three lives by default, and you come back on a cloud and can't be hit for 2 seconds.
