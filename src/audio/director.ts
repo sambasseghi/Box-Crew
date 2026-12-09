@@ -31,10 +31,11 @@ interface Prev { anim: string; stamp: number; flags: number; meter: number }
 export class SoundDirector {
   private prev = new Map<number, Prev>();
   private stepT = new Map<number, number>();
+  private beamGone = new Map<number, number>();
   private lastSec = -1; private sudden = false; private over = false; private mode3d = 0;
 
   reset() {
-    this.prev.clear(); this.stepT.clear();
+    this.prev.clear(); this.stepT.clear(); this.beamGone.clear();
     this.lastSec = -1; this.sudden = false; this.over = false; this.mode3d = 0;
     engine.stopAllLoops();
     music.intensity = 0;
@@ -64,6 +65,8 @@ export class SoundDirector {
     switch (e.k) {
       case 'hit': {
         const dmg = e.dmg ?? 6;
+        if (e.src === 'beam') { sfx('sizzle', { x }); break; }
+        if (e.src === 'rage') { sfx(dmg >= 10 || e.big ? 'rageHitHeavy' : 'rageHit', { x }); break; }
         if (e.big) sfx('launch', { x, v: 1 });
         else if (dmg >= 10) sfx('hitHeavy', { x, p: 1.1 - Math.min(0.3, dmg / 60) });
         else sfx('hit', { x, p: 1.15 - dmg / 40, v: 0.7 + dmg / 25 });
@@ -98,7 +101,14 @@ export class SoundDirector {
     const rose = (f: number) => (p.flags & f) !== 0 && (was.flags & f) === 0;
     const fell = (f: number) => (p.flags & f) === 0 && (was.flags & f) !== 0;
     if (rose(F.LASER)) sfx('laser', { x });
-    beamLoop((p.flags & F.BEAM) !== 0 && !p.out, p.id, x);
+    // the beam hum only stops after the beam has really ended, so a flicker never cuts it
+    const beamOn = (p.flags & F.BEAM) !== 0 && !p.out;
+    const gone = this.beamGone.get(p.id) ?? 1;
+    if (beamOn) { if (gone > 0.15) sfx('beamOn', { x }); this.beamGone.set(p.id, 0); beamLoop(true, p.id, x); }
+    else {
+      const g2 = gone + dt; this.beamGone.set(p.id, g2);
+      if (gone <= 0.15 && g2 > 0.15) { beamLoop(false, p.id, x); sfx('beamOff', { x }); }
+    }
     if (rose(F.LOVE)) sfx('love', { x });
     // Praneel going invisible is only heard by Praneel himself
     if (p.id === localId && rose(F.INVIS)) sfx('invis', { x });

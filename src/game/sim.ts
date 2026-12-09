@@ -29,7 +29,7 @@ export interface Player {
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean }
 
 export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab';
-export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number }
+export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage' }
 
 export interface Game {
   frame: number; players: Player[]; timer: number; mode3d: number; sudden: boolean;
@@ -38,6 +38,7 @@ export interface Game {
 
 const G = 32, JUMP_V = 12, FPS = 60;
 export const MODE3D_FRAMES = 25 * FPS;
+const MOG_FRAMES = 7.5 * FPS;
 const BOUNCE_V = 20.8, SOFT_BOUNCE_V = 7;
 const ACT = B.LIGHT | B.HEAVY | B.SPECIAL | B.ULT | B.DODGE;
 const EDGE_X = 13.02, CLING_FRAMES = 150;
@@ -96,7 +97,12 @@ function startMove(p: Player, s: PState, move: string) {
 
 // ---------------------------------------------------------------- hits
 
-function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number; light?: boolean; special?: boolean; stun?: number },
+type HitInfo = { dmg: number; base: number; growth: number; angle: number; light?: boolean; special?: boolean; stun?: number; beam?: boolean };
+
+// where a hit came from, for how it looks, sounds and how long it pauses
+const hitSrc = (a: Player, hit: HitInfo): 'beam' | 'rage' | undefined => (hit.beam ? 'beam' : a.fx.rage > 0 && effChar(a) === 'sam' ? 'rage' : undefined);
+
+function applyHit(g: Game, a: Player, v: Player, hit: HitInfo,
                   dirX: number, dirD = 0) {
   if (v.inv > 0) return;
   const vc = effChar(v);
@@ -117,7 +123,7 @@ function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: numbe
   v.lastHitBy = a.id; v.fx.still = 0;
   if (v.health <= 0) {
     knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD, true);
-    g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: true, who: v.id, dmg });
+    g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: true, who: v.id, dmg, src: hitSrc(a, hit) });
     ko(g, v);
     return;
   }
@@ -127,7 +133,7 @@ function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: numbe
   if (hit.stun) { v.freeze += hit.stun; }
 }
 
-function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number }, dirX: number, dirD = 0, quiet = false) {
+function knock(g: Game, a: Player, v: Player, hit: HitInfo, dirX: number, dirD = 0, quiet = false) {
   const lowHp = Math.pow(1 - v.health / 100, 1.5);
   const kb = (hit.base + hit.growth * hit.dmg * (0.4 + 2.6 * lowHp)) / statScale.weight(stats(v));
   const ang = hit.angle * Math.PI / 180;
@@ -137,9 +143,12 @@ function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; 
   v.grounded = false; v.y += 0.02;
   const stun = Math.round(8 + kb * 1.6);
   setState(v, kb > 11 ? 'launch' : 'hitstun'); v.stunLeft = stun;
-  const lag = Math.round(3 + hit.dmg / 3);
-  v.freeze = lag; a.freeze = Math.max(a.freeze, lag);
-  if (!quiet) g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: kb > 11, who: v.id, dmg: hit.dmg });
+  const src = hitSrc(a, hit);
+  // hit pause: Sam's Rage punches hang longer, Ben's beam never freezes Ben so it stays steady
+  const lag = Math.round((3 + hit.dmg / 3) * (src === 'rage' ? 1.8 : 1));
+  if (src === 'beam') v.freeze = Math.max(v.freeze, 2);
+  else { v.freeze = lag; a.freeze = Math.max(a.freeze, lag); }
+  if (!quiet) g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: kb > 11, who: v.id, dmg: hit.dmg, src });
 }
 
 function ko(g: Game, p: Player) {
@@ -263,10 +272,10 @@ function ultTick(g: Game, p: Player) {
   if (t >= frames) {
     const usedTheft = p.char === 'praneel' && p.fx.theft > 0;
     if (c === 'sam') p.fx.rage = 600;
-    if (c === 'ben') p.fx.mog = 360;
+    if (c === 'ben') p.fx.mog = MOG_FRAMES;
     if (c === 'praneel' && !usedTheft) { p.fx.theft = 600; p.meter = 100; }
     if (usedTheft && c !== 'sam' && c !== 'ben') p.fx.theft = 1;
-    if (usedTheft && (c === 'sam' || c === 'ben')) p.fx.theft = Math.max(p.fx.theft, c === 'sam' ? 600 : 360);
+    if (usedTheft && (c === 'sam' || c === 'ben')) p.fx.theft = Math.max(p.fx.theft, c === 'sam' ? 600 : MOG_FRAMES);
     toFree(p);
   }
 }
@@ -298,7 +307,8 @@ function stepPlayer(g: Game, p: Player) {
   let pr = (inp & ~p.prev) | p.buf;
   const fx = p.fx, c = effChar(p), def = CHARS[c];
   // timers
-  for (const k of ['rage', 'tired', 'mog', 'love', 'laser', 'beam', 'hidden', 'laserCd'] as const) if (fx[k] > 0) fx[k]--;
+  for (const k of ['rage', 'tired', 'mog', 'love', 'hidden', 'laserCd'] as const) if (fx[k] > 0) fx[k]--;
+  if (p.freeze <= 0) { if (fx.laser > 0) fx.laser--; if (fx.beam > 0) fx.beam--; }
   if (fx.theft > 0) { fx.theft--; if (fx.theft === 0) fx.theftChar = null; }
   if (p.inv > 0) p.inv--;
   if (p.dodgeCd > 0) p.dodgeCd--;
@@ -536,7 +546,7 @@ function laserHits(g: Game, p: Player, beam: boolean) {
       const last = p.hitTimers[v.id] ?? -99;
       if (g.frame - last < 10) continue;
       p.hitTimers[v.id] = g.frame;
-      applyHit(g, p, v, { dmg: 3, base: 5.5, growth: 0.4, angle: 12 }, p.facing);
+      applyHit(g, p, v, { dmg: 3, base: 5.5, growth: 0.4, angle: 12, beam: true }, p.facing);
     } else {
       if (p.hitIds.includes(v.id)) continue;
       p.hitIds.push(v.id);

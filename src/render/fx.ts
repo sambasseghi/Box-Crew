@@ -23,7 +23,7 @@ export const TEX = {
   }),
   puff: canvasTex(128, (g, s) => {
     const c = s / 2, R = s * 0.4;
-    g.lineWidth = s * 0.05; g.strokeStyle = INK;
+    g.lineWidth = s * 0.03; g.strokeStyle = 'rgba(18,14,22,0.45)';
     g.beginPath(); g.arc(c, c, R, 0, Math.PI * 2); g.fillStyle = '#ffffff'; g.fill();
     g.save(); g.clip();
     g.beginPath(); g.arc(c + R * 0.35, c + R * 0.4, R * 0.95, 0, Math.PI * 2); g.fillStyle = '#e6e0ea'; g.fill();
@@ -39,8 +39,8 @@ export const TEX = {
       g.closePath();
     };
     g.lineJoin = 'round';
-    path(s * 0.46, s * 0.17, 8); g.fillStyle = '#ffd23f'; g.fill(); g.lineWidth = s * 0.045; g.strokeStyle = INK; g.stroke();
-    path(s * 0.3, s * 0.12, 8); g.fillStyle = '#fffbe8'; g.fill();
+    path(s * 0.44, s * 0.17, 8); g.fillStyle = '#ffe9a0'; g.fill(); g.lineWidth = s * 0.022; g.strokeStyle = 'rgba(18,14,22,0.55)'; g.stroke();
+    path(s * 0.3, s * 0.12, 8); g.fillStyle = '#fffdf3'; g.fill();
   }),
   streak: canvasTex(128, (g, s) => {
     const lin = g.createLinearGradient(0, 0, s, 0);
@@ -126,14 +126,14 @@ export class Effects {
     const s = this.sprite(TEX.puff, tint, false, false);
     s.position.set(x, y, z);
     (s.material as THREE.SpriteMaterial).rotation = Math.random() * Math.PI * 2;
-    this.add({ obj: s, max: life, size0: size * 0.5, size1: size * 1.3, vel, drag: 3.5, fade: 'late', baseOpacity: 1, spin: (Math.random() - 0.5) * 2 });
+    this.add({ obj: s, max: life, size0: size * 0.5, size1: size * 1.2, vel, drag: 3.5, fade: 'late', baseOpacity: 0.8, spin: (Math.random() - 0.5) * 2 });
   }
 
   star(x: number, y: number, z: number, size: number, life: number, color: THREE.ColorRepresentation = 0xffffff) {
     const s = this.sprite(TEX.star, color, false, true);
     s.position.set(x, y, z);
     (s.material as THREE.SpriteMaterial).rotation = Math.random() * Math.PI;
-    this.add({ obj: s, max: life, size0: size * 0.4, size1: size * 1.25, fade: 'late', baseOpacity: 1, spin: (Math.random() - 0.5) * 6 });
+    this.add({ obj: s, max: life, size0: size * 0.4, size1: size * 1.2, fade: 'late', baseOpacity: 0.85, spin: (Math.random() - 0.5) * 6 });
   }
 
   streak(x: number, y: number, z: number, angle: number, len: number, width: number, life: number, color: THREE.ColorRepresentation = 0xffffff, speed = 0) {

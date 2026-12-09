@@ -127,6 +127,21 @@ const R: Record<string, Recipe> = {
     E.noise({ t, pan, type: 'highpass', f: 3500, dur: 0.045, vol: 0.32 * v });
   },
   launch: ({ t, pan, v }) => { R.hitHeavy({ t, pan, p: 0.9, v }); E.osc({ t: t + 0.05, pan, f: 1300, f2: 500, dur: 0.6, vol: 0.05 * v, verb: 0.4 }); E.noise({ t, pan, f: 700, f2: 2500, dur: 0.4, vol: 0.12 * v }); },
+  rageHit: ({ t, pan, p, v }) => {
+    E.osc({ t, pan, f: 115 * p, f2: 32, slide: 0.3, dur: 0.38, vol: 1.0 * v });
+    E.osc({ t, pan, type: 'triangle', f: 190 * p, f2: 60, dur: 0.16, vol: 0.45 * v, drive: 3 });
+    E.noise({ t, pan, type: 'lowpass', f: 2600, f2: 500, dur: 0.2, vol: 0.65 * v });
+    E.noise({ t, pan, type: 'highpass', f: 3200, dur: 0.05, vol: 0.5 * v });
+    E.noise({ t: t + 0.02, pan, type: 'lowpass', f: 320, dur: 0.6, vol: 0.32 * v, verb: 0.45 });
+  },
+  rageHitHeavy: ({ t, pan, p, v }) => {
+    R.rageHit({ t, pan, p: p * 0.85, v: v * 1.1 });
+    E.osc({ t, pan, f: 70, f2: 25, dur: 0.7, vol: 0.6 * v });
+    E.noise({ t: t + 0.03, pan, f: 600, f2: 2600, q: 0.8, dur: 0.35, vol: 0.18 * v });
+  },
+  sizzle: ({ t, pan, v }) => { E.noise({ t, pan, type: 'highpass', f: 5200, dur: 0.08, vol: 0.06 * v }); E.osc({ t, pan, type: 'square', f: 2300, f2: 1500, dur: 0.05, vol: 0.015 * v, lp: 5000 }); },
+  beamOn: ({ t, pan, v }) => { E.osc({ t, pan, f: 280, f2: 1250, dur: 0.24, vol: 0.09 * v }); E.noise({ t, pan, f: 800, f2: 5000, q: 1.2, dur: 0.22, vol: 0.08 * v }); },
+  beamOff: ({ t, pan, v }) => { E.osc({ t, pan, f: 1100, f2: 180, dur: 0.28, vol: 0.07 * v }); E.noise({ t, pan, type: 'highpass', f: 5000, f2: 1500, dur: 0.2, vol: 0.04 * v }); },
   clank: ({ t, pan, v }) => {
     [1480, 2230, 3010].forEach((f, i) => E.osc({ t, pan, f, dur: 0.35, vol: (0.08 - i * 0.02) * v, verb: 0.2 }));
     E.noise({ t, pan, f: 3000, q: 4, dur: 0.06, vol: 0.2 * v });
@@ -237,20 +252,34 @@ export function sfx(name: string, o: { x?: number; v?: number; p?: number; delay
   r({ t: E.now + 0.005 + (o.delay ?? 0), pan: o.x !== undefined ? Math.max(-0.8, Math.min(0.8, o.x / 16)) : 0, p: (o.p ?? 1) * jitter, v: o.v ?? 1 });
 }
 
-/** Ben's beam hums while it is held. */
+/** Ben's beam hums while it is held: a smooth chorused tone, a soft sub and a little shimmer. */
 export function beamLoop(on: boolean, id: number, x: number) {
   const key = 'beam' + id;
   if (!on) { E.stopLoop(key); return; }
   E.loop(key, (ctx, out) => {
     const pan = ctx.createStereoPanner(); pan.pan.value = Math.max(-0.8, Math.min(0.8, x / 16));
-    const f = ctx.createBiquadFilter(); f.type = 'lowpass'; f.frequency.value = 2400;
-    const g = ctx.createGain(); g.gain.value = 0.07;
-    const a = ctx.createOscillator(); a.type = 'sawtooth'; a.frequency.value = 110;
-    const b = ctx.createOscillator(); b.type = 'square'; b.frequency.value = 221;
-    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 18; lg.gain.value = 0.03;
-    lfo.connect(lg); lg.connect(g.gain);
-    a.connect(f); b.connect(f); f.connect(g); g.connect(pan); pan.connect(out);
-    a.start(); b.start(); lfo.start();
-    return () => { a.stop(); b.stop(); lfo.stop(); };
+    pan.connect(out);
+    const stops: (() => void)[] = [];
+    const osc = (type: OscillatorType, f: number, gain: number, dest: AudioNode, detune = 0) => {
+      const o = ctx.createOscillator(); o.type = type; o.frequency.value = f; o.detune.value = detune;
+      const g = ctx.createGain(); g.gain.value = gain;
+      o.connect(g); g.connect(dest); o.start(); stops.push(() => o.stop());
+      return o;
+    };
+    // the main hum, gently swept so it feels alive rather than buzzing
+    const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 1500; lp.Q.value = 2.5; lp.connect(pan);
+    osc('sawtooth', 220, 0.03, lp, -6); osc('sawtooth', 220, 0.03, lp, 7); osc('sawtooth', 440, 0.015, lp, 3);
+    const lfo = ctx.createOscillator(), lg = ctx.createGain(); lfo.frequency.value = 4.5; lg.gain.value = 350;
+    lfo.connect(lg); lg.connect(lp.frequency); lfo.start(); stops.push(() => lfo.stop());
+    osc('sine', 110, 0.06, pan);
+    const sh = osc('sine', 1760, 0.01, pan);
+    const vib = ctx.createOscillator(), vg = ctx.createGain(); vib.frequency.value = 7; vg.gain.value = 14;
+    vib.connect(vg); vg.connect(sh.frequency); vib.start(); stops.push(() => vib.stop());
+    // a faint energy hiss
+    const n = ctx.createBufferSource(); n.buffer = E.noiseBuf; n.loop = true;
+    const bp = ctx.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = 4200; bp.Q.value = 1.4;
+    const ng = ctx.createGain(); ng.gain.value = 0.025;
+    n.connect(bp); bp.connect(ng); ng.connect(pan); n.start(); stops.push(() => n.stop());
+    return () => stops.forEach(f => f());
   });
 }
