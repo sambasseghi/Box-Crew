@@ -1,0 +1,81 @@
+import { createClient, SupabaseClient } from '@supabase/supabase-js';
+
+// Optional accounts. Guests can do everything; an account keeps your name and your stats.
+// The URL and publishable key are public by design; the database rules decide what anyone can do.
+
+// The Box Crew Supabase project. The publishable key is meant to ship in the page.
+const URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://xgiufcislrozarkaszdm.supabase.co';
+const KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) ?? 'sb_publishable_qcEcvkzvlz-QW4ern5nW9A_DQEJ5dzp';
+
+export interface Profile { id: string; username: string; matches: number; wins: number; kos: number; fighters: Record<string, number>; created_at: string }
+
+let client: SupabaseClient | null = null;
+export const accountsEnabled = () => !!(URL && KEY);
+function sb(): SupabaseClient {
+  if (!client) client = createClient(URL!, KEY!, { auth: { persistSession: true, autoRefreshToken: true } });
+  return client;
+}
+
+let profile: Profile | null = null;
+export const currentProfile = () => profile;
+
+const friendly = (msg: string) => {
+  if (/invalid login/i.test(msg)) return 'That email or password is wrong.';
+  if (/email not confirmed/i.test(msg)) return 'Check your inbox and confirm your email first.';
+  if (/already registered|already exists/i.test(msg)) return 'There is already an account with that email.';
+  if (/duplicate key|bc_profiles_username/i.test(msg)) return 'That username is taken.';
+  if (/password/i.test(msg) && /6/.test(msg)) return 'Passwords need at least 6 characters.';
+  return msg;
+};
+
+async function loadProfile(): Promise<Profile | null> {
+  const { data: { user } } = await sb().auth.getUser();
+  if (!user) { profile = null; return null; }
+  const { data } = await sb().from('bc_profiles').select('id, username, matches, wins, kos, fighters, created_at').eq('id', user.id).maybeSingle();
+  profile = (data as Profile) ?? null;
+  return profile;
+}
+
+/** Restore a saved sign in when the game opens. */
+export async function restore(): Promise<Profile | null> {
+  if (!accountsEnabled()) return null;
+  try { return await loadProfile(); } catch { return null; }
+}
+
+export async function signUp(username: string, email: string, password: string): Promise<{ ok: boolean; msg: string }> {
+  username = username.trim();
+  if (!/^[A-Za-z0-9_]{3,14}$/.test(username)) return { ok: false, msg: 'Usernames are 3 to 14 letters, numbers or underscores.' };
+  const { data: taken } = await sb().from('bc_profiles').select('id').ilike('username', username).maybeSingle();
+  if (taken) return { ok: false, msg: 'That username is taken.' };
+  const { data, error } = await sb().auth.signUp({ email, password, options: { data: { bc_username: username }, emailRedirectTo: location.origin } });
+  if (error) return { ok: false, msg: friendly(error.message) };
+  if (!data.session) return { ok: true, msg: 'Nearly done. Check your email and click the link to confirm, then sign in.' };
+  await loadProfile();
+  return { ok: true, msg: '' };
+}
+
+export async function signIn(email: string, password: string): Promise<{ ok: boolean; msg: string }> {
+  const { error } = await sb().auth.signInWithPassword({ email, password });
+  if (error) return { ok: false, msg: friendly(error.message) };
+  await loadProfile();
+  if (!profile) return { ok: false, msg: 'Signed in, but no Box Crew profile was found for this account.' };
+  return { ok: true, msg: '' };
+}
+
+export async function signOut() {
+  await sb().auth.signOut();
+  profile = null;
+}
+
+/** Add one finished match to your stats. The database caps the numbers so nobody can pad them. */
+export async function recordMatch(won: boolean, kos: number, char: string) {
+  if (!profile) return;
+  const { data } = await sb().rpc('bc_record_match', { p_won: won, p_kos: kos, p_char: char });
+  if (data) profile = { ...profile, ...(data as Partial<Profile>) };
+}
+
+/** Fetch the latest numbers, for the profile page. */
+export async function refreshProfile(): Promise<Profile | null> {
+  if (!accountsEnabled()) return null;
+  try { return await loadProfile(); } catch { return profile; }
+}

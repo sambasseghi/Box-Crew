@@ -13,6 +13,7 @@ import { sfx } from './audio/sfx';
 import { SoundDirector } from './audio/director';
 import { SnapBuffer, blendFrames } from './net/interp';
 import { settingsHtml, bindSettings } from './ui/settings';
+import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile } from './net/account';
 
 const director = new SoundDirector();
 
@@ -54,12 +55,14 @@ function title() {
   music.play('lobby');
   h(`<div class="screen title">
       <h1 class="logo">BOX<br>CREW</h1>
-      <p class="tag">A back garden brawl for up to five friends</p>
       <button class="btn big" id="play">Play</button>
-      <button class="btn ghost" id="settings">Settings</button>
+      <div class="row gap title-row">
+        ${currentProfile() ? '<button class="btn ghost" id="profile">Profile</button>' : ''}
+        <button class="btn ghost" id="settings">Settings</button></div>
     </div>`);
-  $('#play').onclick = account;
+  $('#play').onclick = () => account();
   $('#settings').onclick = () => settingsScreen(title);
+  $('#profile')?.addEventListener('click', () => profileScreen(title));
 }
 
 function settingsScreen(back: () => void) {
@@ -70,28 +73,97 @@ function settingsScreen(back: () => void) {
   $('#done').onclick = back;
 }
 
-function account() {
-  h(`<div class="screen">
-      <div class="panel narrow">
-        <h2>Who's playing?</h2>
-        <div class="row gap">
-          <button class="btn ghost" id="signin">Sign in</button>
-          <button class="btn ghost" id="create">Create account</button>
-        </div>
-        <p class="note" id="acct-note">Accounts save your stats, levels and cosmetics. They're coming soon.</p>
-        <div class="divider"><span>or</span></div>
-        <label class="field">Guest name<input id="name" maxlength="14" value="${S.name}"></label>
-        <button class="btn" id="guest">Play as guest</button>
-        <button class="link" id="back">Back</button>
-      </div></div>`);
-  const soon = () => { $('#acct-note').classList.add('flash'); setTimeout(() => $('#acct-note')?.classList.remove('flash'), 600); };
-  $('#signin').onclick = soon; $('#create').onclick = soon;
-  $('#guest').onclick = () => {
-    const v = ($('#name') as HTMLInputElement).value.trim();
-    if (v) { S.name = v; localStorage.setItem('bc-name', v); }
-    modes();
-  };
+function account(tab: 'in' | 'new' | 'guest' = 'guest', note = '') {
+  if (currentProfile()) { profileScreen(title, true); return; }
+  const enabled = accountsEnabled();
+  const tabs = `<div class="tabs">
+      <button class="${tab === 'in' ? 'on' : ''}" data-tab="in">Sign in</button>
+      <button class="${tab === 'new' ? 'on' : ''}" data-tab="new">Create account</button>
+      <button class="${tab === 'guest' ? 'on' : ''}" data-tab="guest">Guest</button></div>`;
+  const body = tab === 'guest' ? `
+      <label class="field">Guest name<input id="name" maxlength="14" value="${esc(S.name)}"></label>
+      <button class="btn" id="guest">Play as guest</button>
+      <p class="note">Guests can do everything. An account saves your name and your stats.</p>`
+    : !enabled ? `<p class="note">Accounts aren't switched on yet. You can still play as a guest.</p>`
+    : tab === 'in' ? `
+      <form id="f" class="form">
+        <label class="field">Email<input id="email" type="email" autocomplete="email" required></label>
+        <label class="field">Password<input id="pw" type="password" autocomplete="current-password" required></label>
+        <button class="btn" type="submit">Sign in</button></form>`
+    : `
+      <form id="f" class="form">
+        <label class="field">Username<input id="user" maxlength="14" autocomplete="username" required></label>
+        <label class="field">Email<input id="email" type="email" autocomplete="email" required></label>
+        <label class="field">Password<input id="pw" type="password" minlength="6" autocomplete="new-password" required></label>
+        <button class="btn" type="submit">Create account</button></form>`;
+  h(`<div class="screen"><div class="panel narrow">
+      <h2>Who's playing?</h2>${tabs}${body}
+      <p class="note msg" id="msg">${esc(note)}</p>
+      <button class="link" id="back">Back</button></div></div>`);
+  ui.querySelectorAll<HTMLElement>('[data-tab]').forEach(b => b.onclick = () => account(b.dataset.tab as any));
   $('#back').onclick = title;
+  if (tab === 'guest') {
+    $('#guest').onclick = () => {
+      const v = ($('#name') as HTMLInputElement).value.trim();
+      if (v) { S.name = v; localStorage.setItem('bc-name', v); }
+      modes();
+    };
+    return;
+  }
+  const f = $('#f') as HTMLFormElement | null;
+  if (!f) return;
+  f.onsubmit = async e => {
+    e.preventDefault();
+    const btn = f.querySelector('button') as HTMLButtonElement;
+    btn.disabled = true; $('#msg').textContent = tab === 'in' ? 'Signing in…' : 'Creating your account…';
+    const email = ($('#email') as HTMLInputElement).value.trim(), pw = ($('#pw') as HTMLInputElement).value;
+    let r: { ok: boolean; msg: string };
+    try { r = tab === 'in' ? await signIn(email, pw) : await signUp(($('#user') as HTMLInputElement).value, email, pw); }
+    catch { r = { ok: false, msg: "Couldn't reach the account server. Check your internet and try again." }; }
+    btn.disabled = false;
+    if (r.ok && currentProfile()) { sfx('join'); account(); return; }
+    $('#msg').textContent = r.msg;
+    $('#msg').classList.toggle('error', !r.ok);
+    if (r.ok && tab === 'new') account('in', r.msg);
+  };
+}
+
+// your stats, kept on your account
+function profileHtml(p: Profile): string {
+  const losses = p.matches - p.wins;
+  const rate = p.matches ? Math.round((p.wins / p.matches) * 100) + '%' : '–';
+  const kpm = p.matches ? (p.kos / p.matches).toFixed(1) : '–';
+  const fav = Object.entries(p.fighters || {}).sort((a, b) => b[1] - a[1])[0];
+  const favDef = fav ? CHARS[fav[0] as CharId] : null;
+  const since = new Date(p.created_at).toLocaleDateString(undefined, { month: 'long', year: 'numeric' });
+  const bars = CHAR_IDS.map(c => {
+    const n = p.fighters?.[c] ?? 0, max = Math.max(1, ...Object.values(p.fighters || {}));
+    return `<div class="fbar" style="--pc:${CHARS[c].colour}"><span>${CHARS[c].name}</span><i style="width:${(n / max) * 100}%"></i><b>${n}</b></div>`;
+  }).join('');
+  return `<div class="stats">
+      <div><b>${p.matches}</b><span>Matches</span></div><div><b>${p.wins}</b><span>Wins</span></div><div><b>${losses}</b><span>Losses</span></div>
+      <div><b>${rate}</b><span>Win rate</span></div><div><b>${p.kos}</b><span>KOs</span></div><div><b>${kpm}</b><span>KOs a match</span></div></div>
+    <h3>Favourite fighter</h3>
+    ${favDef ? `<div class="fav" style="--pc:${favDef.colour}"><span class="lp-dot">${favDef.name[0]}</span><b>${favDef.name}</b><span>${fav![1]} matches</span></div>` : '<p class="note">Play an online match to find out.</p>'}
+    <div class="fbars">${bars}</div>
+    <p class="note">Playing since ${since}. Online matches count, practice doesn't.</p>`;
+}
+
+async function profileScreen(back: () => void, withPlay = false) {
+  const draw = (p: Profile) => {
+    h(`<div class="screen"><div class="panel narrow profile">
+        <h2>${esc(p.username)}</h2>${profileHtml(p)}
+        ${withPlay ? '<button class="btn" id="go">Play</button>' : ''}
+        <div class="row between"><button class="link" id="back">Back</button><button class="link" id="out">Sign out</button></div>
+      </div></div>`);
+    $('#go')?.addEventListener('click', () => { S.name = p.username; modes(); });
+    $('#out').onclick = async () => { await signOut(); title(); };
+    $('#back').onclick = back;
+  };
+  const cur = currentProfile(); if (!cur) return back();
+  draw(cur);
+  const fresh = await refreshProfile();
+  if (fresh && $('.profile')) draw(fresh);
 }
 
 function modes(err = '') {
@@ -112,7 +184,7 @@ function modes(err = '') {
   $('#join').onclick = () => joinRoom(($('#code') as HTMLInputElement).value.trim().toUpperCase());
   ($('#code') as HTMLInputElement).onkeydown = e => { if (e.key === 'Enter') $('#join').click(); };
   $('#practice').onclick = practicePick;
-  $('#back').onclick = account;
+  $('#back').onclick = () => account();
 }
 
 // ------------------------------------------------------------ hosting
@@ -301,6 +373,11 @@ function endMatchView() {
 
 function showResults(snap: Snap) {
   if ($('.results')) return;
+  const me = snap.players.find(p => p.id === S.localId);
+  if (me && currentProfile() && !snap.practice) {
+    const won = snap.teams ? snap.winner === `Team ${me.team + 1}` : snap.winner === me.name;
+    recordMatch(won, me.kos, me.char);
+  }
   const rows = [...snap.players].sort((a, b) => b.lives - a.lives || b.kos - a.kos)
     .map(p => `<tr><td><span class="lp-dot" style="--pc:${CHARS[p.char].colour}">${CHARS[p.char].name[0]}</span> ${esc(p.name)}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
   const el = document.createElement('div');
@@ -450,6 +527,8 @@ async function boot() {
   h(`<div class="screen title"><h1 class="logo">BOX<br>CREW</h1><div class="loading"><i id="bar"></i></div><p class="tag">Loading the garden…</p></div>`);
   const assets = await loadAssets(f => { const b = document.getElementById('bar'); if (b) b.style.width = Math.round(f * 100) + '%'; });
   view = new View(canvas, assets);
+  const prof = await restore();
+  if (prof) S.name = prof.username;
   if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; }
   requestAnimationFrame(frame);
   startTicker();

@@ -21,6 +21,10 @@ The host's browser runs the match at 60 frames a second. Everyone else sends the
 
 For testing without internet, run a local PeerJS server and add `?peer=127.0.0.1:9000` to the page address. Add `?debug` to expose the game state in the console.
 
+## Accounts
+
+Playing as a guest needs nothing. Players can also create an account with a username, email and password, which keeps their name and tracks their stats on a profile page: matches, wins, losses, win rate, KOs, KOs per match and favourite fighter. Only online matches count. Accounts use a free Supabase project. Profiles are public to read, and stats can only change through one database function that adds a match to your own record, with KOs capped per match.
+
 ## Controls
 
 | Action | Keys |
