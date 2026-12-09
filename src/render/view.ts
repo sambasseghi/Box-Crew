@@ -8,6 +8,8 @@ import { STAGE } from '../game/stage';
 import { engine } from '../audio/engine';
 import { Effects, TEX } from './fx';
 import { buildDodo } from './dodo';
+import { ClubFloor } from './club';
+import { ArenaId, danceTiming } from '../game/stage';
 import { groundAt, roofAt } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
@@ -24,7 +26,7 @@ interface Model {
 }
 
 
-interface Tramp { group: THREE.Group; mat: THREE.Mesh; dip: number; vel: number; x: number }
+interface Tramp { group: THREE.Group; mat: THREE.Mesh; dip: number; vel: number; x: number; top: number }
 
 export class View {
   renderer: THREE.WebGLRenderer;
@@ -46,15 +48,22 @@ export class View {
   private shadowMat = new THREE.MeshBasicMaterial({ map: TEX.glow, color: 0x000000, transparent: true, opacity: 0.32, depthWrite: false });
   private shadowGeo = new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2);
   private beamTime = 0;
+  private gardenGroup = new THREE.Group();
+  private gardenSky = '';
+  private club: ClubFloor | null = null;
+  arena: ArenaId = 'garden';
 
   constructor(public canvas: HTMLCanvasElement, public assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.scene.add(assets.arena);
+    // each arena's scenery lives in its own group so switching arenas is just showing one
+    this.gardenGroup.add(assets.arena);
+    this.scene.add(this.gardenGroup);
     const s = assets.sky;
     const toCss = (c: number[]) => '#' + new THREE.Color().setRGB(c[0], c[1], c[2]).getHexString();
-    canvas.style.background = `linear-gradient(to top, ${toCss(s.low)} 0%, ${toCss(s.low)} 35%, ${toCss(s.high)} 100%)`;
+    this.gardenSky = `linear-gradient(to top, ${toCss(s.low)} 0%, ${toCss(s.low)} 35%, ${toCss(s.high)} 100%)`;
+    canvas.style.background = this.gardenSky;
     this.fx = new Effects(this.scene, this.camera);
     this.flashEl = document.createElement('div');
     this.flashEl.className = 'screen-flash';
@@ -65,7 +74,7 @@ export class View {
     dodo.position.set(10.2, -0.85, 3.03);
     dodo.scale.multiplyScalar(1.25);
     dodo.scale.z *= 0.5;
-    this.scene.add(dodo);
+    this.gardenGroup.add(dodo);
     this.resize();
     window.addEventListener('resize', () => this.resize());
   }
@@ -110,8 +119,8 @@ export class View {
       g.add(sp);
     }
     g.position.set(x, 0, -d);
-    this.scene.add(g);
-    this.tramps.push({ group: g, mat, dip: 0, vel: 0, x });
+    this.gardenGroup.add(g);
+    this.tramps.push({ group: g, mat, dip: 0, vel: 0, x, top });
   }
 
   private stepTrampolines(dt: number) {
@@ -123,7 +132,7 @@ export class View {
         t.dip += t.vel * h;
       }
       t.dip = Math.max(-1.2, Math.min(1.2, t.dip));
-      t.mat.position.y = STAGE.trampolines[0].top - 0.04 - t.dip * 0.32;
+      t.mat.position.y = t.top - 0.04 - t.dip * 0.32;
       t.mat.scale.setScalar(1 - Math.abs(t.dip) * 0.04);
     }
   }
@@ -184,7 +193,17 @@ export class View {
     if (b) b.scale.setScalar(s);
   }
 
+  /** Show one arena's scenery and sky. */
+  setArena(id: ArenaId) {
+    this.arena = id;
+    this.gardenGroup.visible = id === 'garden';
+    if (id === 'club' && !this.club) { this.club = new ClubFloor(); this.scene.add(this.club.group); }
+    if (this.club) this.club.group.visible = id === 'club';
+    this.canvas.style.background = id === 'club' ? ClubFloor.sky : this.gardenSky;
+  }
+
   update(snap: Snap | null, dt: number, localId: number) {
+    if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? []);
     if (!snap) {
       this.menuCamera(dt);
       this.stepTrampolines(dt);
@@ -399,6 +418,7 @@ export class View {
         if (e.n === 2) { this.fx.shock(e.x, e.y, z + 0.3, { color: 0x2fbf71, size: 3, life: 0.35 }); this.fx.star(e.x, e.y, z + 0.5, 0.9, 0.25, 0xd8ffe4); }
         break;
       }
+      case 'drop': this.shake(0.3); this.flash(0.12); break;
       case 'grab': {
         const out = e.x > 0 ? 1 : -1;
         for (let i = 0; i < 4; i++) this.fx.puff(e.x + out * 0.1, e.y - 0.2 + Math.random() * 0.4, z, 0.35, 0.45, new THREE.Vector3(out * (0.5 + Math.random()), (Math.random() - 0.3) * 1.5, 0), 0xe8dccb);
@@ -577,7 +597,7 @@ export class View {
     let sy = -Infinity;
     const gy = groundAt(cur.x);
     if (gy !== null && cur.y >= gy - 0.3 && (!in3d || (d >= STAGE.depth.front && d <= STAGE.depth.back + 0.5))) sy = gy;
-    for (const pl of STAGE.platforms) if (cur.x >= pl.x0 && cur.x <= pl.x1 && cur.y >= pl.y - 0.05 && pl.y > sy && (!in3d || (d >= pl.d0 && d <= pl.d1))) sy = pl.y;
+    for (const pl of STAGE.platforms) if (!(pl.only3d && !in3d) && cur.x >= pl.x0 && cur.x <= pl.x1 && cur.y >= pl.y - 0.05 && pl.y > sy && (!in3d || (d >= pl.d0 && d <= pl.d1))) sy = pl.y;
     if (in3d) { const ry = roofAt(cur.x, d); if (ry !== null && cur.y >= ry - 0.1 && ry > sy) sy = ry; }
     for (const t of STAGE.trampolines) if (Math.abs(cur.x - t.x) < t.r * 0.85 && cur.y >= t.top - 0.1 && t.top > sy) sy = t.top - 0.06;
     if (sy === -Infinity || p.st === 'cling') { m.shadow.visible = false; return; }

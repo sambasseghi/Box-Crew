@@ -12,6 +12,7 @@ import { music } from './audio/music';
 import { sfx } from './audio/sfx';
 import { SoundDirector } from './audio/director';
 import { SnapBuffer, blendFrames } from './net/interp';
+import { STAGES, ArenaId, readyArenas, pickArena, setStage } from './game/stage';
 import { settingsHtml, bindSettings } from './ui/settings';
 import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile } from './net/account';
 
@@ -200,7 +201,7 @@ function modes(err = '') {
 
 // ------------------------------------------------------------ hosting
 
-const defaultSettings = (): Settings => ({ lives: 3, minutes: 10, friendlyFire: false, teams: false, practice: false });
+const defaultSettings = (): Settings => ({ lives: 3, minutes: 10, friendlyFire: false, teams: false, practice: false, arena: 'random' });
 
 async function hostRoom() {
   h(`<div class="screen"><div class="panel narrow"><h2>Opening a room…</h2></div></div>`);
@@ -245,7 +246,7 @@ async function joinRoom(code: string) {
   net.onMsg = (m: ToClient) => {
     if (m.t === 'welcome') S.localId = m.you;
     else if (m.t === 'lobby') { S.lobby = m.lobby; if (!S.inMatch) lobbyScreen(); }
-    else if (m.t === 'start') startMatchView();
+    else if (m.t === 'start') { setStage(m.arena); startMatchView(m.arena); }
     else if (m.t === 'snap') { S.snap = m.s; S.buf.push(m.s); S.pendingEvents.push(...m.s.events); }
     else if (m.t === 'back') { endMatchView(); lobbyScreen(); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
@@ -275,6 +276,8 @@ function lobbyScreen() {
               <b>${esc(p.name)}</b><span>${CHARS[p.char].name}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
           </div>
         </div>
+        <h3>Arena</h3>
+        <div class="arenas ${isHost ? '' : 'readonly'}">${arenaCards(s.arena ?? 'random', 'set')}</div>
         <h3>Pick your fighter</h3>
         <div class="chars">${CHAR_IDS.map(c => charCard(c, me?.char === c)).join('')}</div>
         ${s.teams ? `<div class="row gap teams"><button class="btn small ${me?.team === 0 ? '' : 'ghost'}" data-team="0">Team 1</button><button class="btn small ${me?.team === 1 ? '' : 'ghost'}" data-team="1">Team 2</button></div>` : ''}
@@ -294,13 +297,21 @@ function lobbyScreen() {
   if (isHost) {
     ui.querySelectorAll<HTMLElement>('[data-set]').forEach(b => b.onclick = () => {
       const k = b.dataset.set as keyof Settings; const v = b.dataset.val!;
-      (L.settings as any)[k] = v === 'toggle' ? !(L.settings as any)[k] : Number(v);
+      (L.settings as any)[k] = v === 'toggle' ? !(L.settings as any)[k] : k === 'arena' ? v : Number(v);
       pushLobby();
     });
     $('#start').onclick = hostStart;
   }
   $('#leave').onclick = leaveRoom;
 }
+
+// arena picker cards; only arenas whose look is finished are offered
+const arenaCards = (cur: string, attr: 'set' | 'pick') => [...readyArenas(), 'random'].map(id => {
+  const st = id === 'random' ? null : STAGES[id as ArenaId];
+  const data = attr === 'set' ? `data-set="arena" data-val="${id}"` : `data-arena="${id}"`;
+  return `<button class="arena ${cur === id ? 'on' : ''}" ${data} style="--ac:${st ? st.colour : '#ffd23f'}">
+    <span class="arena-swatch">${st ? '' : '?'}</span><b>${st ? st.name : 'Random'}</b></button>`;
+}).join('');
 
 const charCard = (c: CharId, on: boolean) => {
   const d = CHARS[c];
@@ -331,32 +342,38 @@ function leaveRoom() {
 
 function hostStart() {
   const L = S.lobby!;
-  S.game = createGame(L.players.map(p => ({ id: p.id, name: p.name, char: p.char, team: p.team })), { ...L.settings });
+  const arena = pickArena(L.settings.arena ?? 'random');
+  S.game = createGame(L.players.map(p => ({ id: p.id, name: p.name, char: p.char, team: p.team })), { ...L.settings, arena });
   S.remoteInputs = {}; S.remoteTaps = {};
-  S.host!.broadcast({ t: 'start' });
-  startMatchView();
+  S.host!.broadcast({ t: 'start', arena });
+  startMatchView(arena);
 }
 
 // ------------------------------------------------------------ practice
 
 function practicePick() {
-  let mine: CharId = 'sam', bot: CharId = 'devan';
+  let mine: CharId = 'sam', bot: CharId = 'devan', arenaChoice = 'random';
   const draw = () => h(`<div class="screen"><div class="panel wide">
       <h2>Practice</h2><h3>Your fighter</h3>
       <div class="chars" id="mine">${CHAR_IDS.map(c => charCard(c, c === mine)).join('')}</div>
       <h3>Bot fighter</h3>
       <div class="chars small" id="bot">${CHAR_IDS.map(c => charCard(c, c === bot)).join('')}</div>
+      <h3>Arena</h3><div class="arenas" id="arenas">${arenaCards(arenaChoice, 'pick')}</div>
       <div class="row between"><button class="link" id="back">Back</button><button class="btn" id="go">Start practice</button></div>
     </div></div>`);
   const bind = () => {
     $('#mine').querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { mine = b.dataset.char as CharId; draw(); bind(); });
     $('#bot').querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { bot = b.dataset.char as CharId; draw(); bind(); });
+    $('#arenas').querySelectorAll<HTMLElement>('[data-arena]').forEach(b => b.onclick = () => { arenaChoice = b.dataset.arena!; draw(); bind(); });
     $('#back').onclick = () => modes();
     $('#go').onclick = () => {
       S.mode = 'practice'; S.localId = 0;
+      // ?debug&arena=club opens an arena that isn't finished yet, for testing
+      const q = new URLSearchParams(location.search), forced = q.has('debug') ? q.get('arena') as ArenaId | null : null;
+      const arena = forced && STAGES[forced] ? forced : pickArena(arenaChoice);
       S.game = createGame([{ id: 0, name: S.name, char: mine, team: 0 }, { id: 1, name: 'Bot', char: bot, team: 1, bot: true }],
-        { lives: 3, minutes: 10, friendlyFire: false, teams: false, practice: true });
-      startMatchView();
+        { lives: 3, minutes: 10, friendlyFire: false, teams: false, practice: true, arena });
+      startMatchView(arena);
     };
   };
   draw(); bind();
@@ -364,11 +381,12 @@ function practicePick() {
 
 // ------------------------------------------------------------ match view
 
-function startMatchView() {
+function startMatchView(arena: ArenaId = 'garden') {
   S.inMatch = true; S.snap = null; S.prevSnap = null; S.buf.clear(); S.pendingEvents = []; S.paused = false;
   view.clearPlayers();
+  view.setArena(arena);
   director.reset();
-  music.play('match');
+  music.play(arena === 'club' ? 'club' : 'match');
   sfx('start');
   h(`<div class="match"><div class="esc-hint">Tab for menu</div></div>`);
   S.hud = new Hud($('.match'), S.localId);
@@ -376,6 +394,8 @@ function startMatchView() {
 }
 
 function endMatchView() {
+  // the menus always sit over the garden
+  setStage('garden'); view?.setArena('garden');
   S.inMatch = false; S.paused = false; input.enable(false);
   S.hud?.destroy(); S.hud = null; S.snap = null; S.game = null;
   director.reset();

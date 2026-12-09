@@ -1,48 +1,138 @@
-// Collision for the Back Garden arena, in game units (metres).
+// Collision for every arena, in game units (metres).
 // x runs left to right, y is height, d is depth (only used in 3D mode, positive is further back).
+// The match picks one arena with setStage; everything reads the live STAGE binding.
 
 export interface Ground { x0: number; x1: number; y: number }
-export interface Platform { x0: number; x1: number; y: number; d0: number; d1: number }
-export interface Wall3D { x0: number; x1: number; d0: number; d1: number }
+export interface Platform { x0: number; x1: number; y: number; d0: number; d1: number; only3d?: boolean }
+export interface Wall3D { x0: number; x1: number; d0: number; d1: number; top?: number }
 export interface Roof { x0: number; x1: number; d0: number; d1: number; ridgeX: number; top: number; slope: number }
 export interface Trampoline { x: number; d: number; r: number; top: number }
+/** A dance floor that throws everyone standing on it into the air when the beat drops. */
+export interface DanceFloor { x0: number; x1: number; d0: number; d1: number; period: number; warn: number; first: number; launchV: number }
+export type Surface = 'stone' | 'grass' | 'wood';
 
-export const STAGE = {
+export interface StageDef {
+  id: ArenaId;
+  name: string;
+  /** shown in the lobby once its look is finished */
+  ready: boolean;
+  colour: string;
+  grounds: Ground[];
+  platforms: Platform[];
+  walls3d: Wall3D[];
+  roofs: Roof[];
+  trampolines: Trampoline[];
+  dance?: DanceFloor;
+  depth: { front: number; back: number };
+  blast: { left: number; right: number; bottom: number; top: number };
+  spawns: number[];
+  respawn: { x: number; y: number };
+  surface: (x: number, y: number) => Surface;
+}
+
+export type ArenaId = 'garden' | 'club';
+
+const FPS = 60;
+
+const GARDEN: StageDef = {
+  id: 'garden',
   name: 'Back Garden',
+  ready: true,
+  colour: '#5cbf4a',
   grounds: [
     { x0: -13, x1: -5.5, y: 0.06 },
     { x0: -5.5, x1: 5.0, y: 0.0 },
     { x0: 5.0, x1: 13, y: 0.2 },
-  ] as Ground[],
+  ],
   platforms: [
     { x0: -11.7, x1: -6.3, y: 3.15, d0: -2.2, d1: 1.9 },  // pergola
     { x0: 6.3, x1: 11.7, y: 3.1, d0: -1.5, d1: 4.8 },      // shed roof
     { x0: -2.75, x1: 2.75, y: 5.67, d0: -1.6, d1: 2.0 },   // treehouse
-  ] as Platform[],
+  ],
   walls3d: [
-    { x0: -13, x1: -5, d0: 2.5, d1: 9 },   // house
-    { x0: 6.8, x1: 11.2, d0: 1.0, d1: 4.6 }, // shed
-  ] as Wall3D[],
+    { x0: -13, x1: -5, d0: 2.5, d1: 9 },     // house, blocks up to its roof
+    { x0: 6.8, x1: 11.2, d0: 1.0, d1: 4.6, top: 3 }, // shed
+  ],
   // the house roof: solid in 3D mode only, a pitched roof with the ridge running front to back
   roofs: [
     { x0: -13.4, x1: -4.6, d0: 2.22, d1: 9.1, ridgeX: -9, top: 6.6, slope: 0.5 },
-  ] as Roof[],
+  ],
   trampolines: [
     { x: -4.35, d: 0, r: 1.0, top: 0.55 },  // on the lawn, bounces up to the pergola or treehouse
-  ] as Trampoline[],
+  ],
   depth: { front: -3, back: 8.7 },
   blast: { left: -21, right: 21, bottom: -12, top: 17 },
   spawns: [-8, 8, -3, 3, 0],
   respawn: { x: 0, y: 9 },
+  surface: (x, y) => (y > 2 ? 'wood' : x < -5.5 ? 'stone' : x > 5 ? 'wood' : 'grass'),
 };
+
+// The Nightclub: bar on the left with the VIP balcony above it, the dance floor in the middle
+// under the lighting rig, and the DJ booth up on a raised stage on the right.
+const CLUB: StageDef = {
+  id: 'club',
+  name: 'Nightclub',
+  ready: false,
+  colour: '#c13dff',
+  grounds: [
+    { x0: -13, x1: 6.5, y: 0 },     // club floor, with the dance floor in the middle
+    { x0: 6.5, x1: 13, y: 1.1 },    // the DJ's raised stage
+  ],
+  platforms: [
+    { x0: -12.2, x1: -7.8, y: 1.15, d0: -1.2, d1: 0.9 },  // bar counter, the low one
+    { x0: -13, x1: -6.2, y: 4.4, d0: -2.2, d1: 3.5 },     // VIP balcony
+    { x0: 8.3, x1: 11.3, y: 2.35, d0: -0.6, d1: 1.2 },    // DJ decks
+    { x0: -3.6, x1: 3.6, y: 6.3, d0: -2, d1: 6 },         // lighting rig over the dance floor
+    { x0: 6.6, x1: 7.8, y: 3.5, d0: 2.5, d1: 4.5, only3d: true },   // speaker stack, left of the booth
+    { x0: 11.8, x1: 13, y: 3.5, d0: 2.5, d1: 4.5, only3d: true },   // speaker stack, right of the booth
+  ],
+  walls3d: [
+    { x0: -12.2, x1: -7.8, d0: -1.2, d1: 0.9, top: 1.1 },  // the bar's body
+    { x0: 8.3, x1: 11.3, d0: -0.6, d1: 1.2, top: 2.3 },    // the DJ booth
+    { x0: 6.6, x1: 7.8, d0: 2.5, d1: 4.5, top: 3.45 },     // speakers
+    { x0: 11.8, x1: 13, d0: 2.5, d1: 4.5, top: 3.45 },
+  ],
+  roofs: [],
+  trampolines: [],
+  dance: { x0: -4.5, x1: 4.5, d0: -2.6, d1: 4.5, period: 20 * FPS, warn: 3 * FPS, first: 15 * FPS, launchV: 21 },
+  depth: { front: -3, back: 8.7 },
+  blast: { left: -21, right: 21, bottom: -12, top: 17 },
+  spawns: [-8, 8.8, -3, 3, 0],
+  respawn: { x: 0, y: 9 },
+  surface: (x, y) => (y > 0.5 ? 'wood' : 'stone'),
+};
+
+export const STAGES: Record<ArenaId, StageDef> = { garden: GARDEN, club: CLUB };
+export const ARENA_IDS = Object.keys(STAGES) as ArenaId[];
+/** Arenas players can pick right now. */
+export const readyArenas = () => ARENA_IDS.filter(id => STAGES[id].ready);
+
+export let STAGE: StageDef = GARDEN;
+
+export function setStage(id: ArenaId) { STAGE = STAGES[id] ?? GARDEN; }
+
+/** Turns "random" into a real arena, from the ones that are ready. */
+export function pickArena(choice: string): ArenaId {
+  const ready = readyArenas();
+  if ((ARENA_IDS as string[]).includes(choice) && STAGES[choice as ArenaId].ready) return choice as ArenaId;
+  return ready[Math.floor(Math.random() * ready.length)] ?? 'garden';
+}
 
 export function groundAt(x: number): number | null {
   for (const g of STAGE.grounds) if (x >= g.x0 && x <= g.x1) return g.y;
   return null;
 }
 
-/** Height of the house roof at a point, or null if the point is not over the roof. */
+/** Height of a roof at a point, or null if the point is not over one. */
 export function roofAt(x: number, d: number): number | null {
   for (const r of STAGE.roofs) if (x >= r.x0 && x <= r.x1 && d >= r.d0 && d <= r.d1) return r.top - r.slope * Math.abs(x - r.ridgeX);
   return null;
+}
+
+/** Where a dance floor's beat drop is up to: frames until the next drop, given the match frame. */
+export function danceTiming(frame: number): { until: number; building: boolean } | null {
+  const d = STAGE.dance; if (!d) return null;
+  const t = frame - d.first;
+  const until = t < 0 ? -t : (d.period - (t % d.period)) % d.period;
+  return { until, building: until > 0 && until <= d.warn };
 }

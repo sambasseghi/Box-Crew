@@ -14,7 +14,7 @@ export interface PSnap {
 
 export interface Snap {
   frame: number; timer: number; mode3d: number; sudden: boolean; over: boolean; winner: string;
-  teams: boolean; practice: boolean; players: PSnap[]; events: GameEvent[];
+  teams: boolean; practice: boolean; players: PSnap[]; events: GameEvent[]; arena: string;
 }
 
 const r2 = (v: number) => Math.round(v * 100) / 100;
@@ -22,7 +22,7 @@ const r2 = (v: number) => Math.round(v * 100) / 100;
 export function snapshot(g: Game, events: GameEvent[] = g.events): Snap {
   return {
     frame: g.frame, timer: g.timer, mode3d: g.mode3d, sudden: g.sudden, over: g.over, winner: g.winner,
-    teams: g.settings.teams, practice: g.settings.practice, events,
+    teams: g.settings.teams, practice: g.settings.practice, events, arena: g.arena,
     players: g.players.map(p => {
       const fx = p.fx;
       let flags = 0;

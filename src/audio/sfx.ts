@@ -142,6 +142,24 @@ const R: Record<string, Recipe> = {
   sizzle: ({ t, pan, v }) => { E.noise({ t, pan, type: 'highpass', f: 5200, dur: 0.08, vol: 0.06 * v }); E.osc({ t, pan, type: 'square', f: 2300, f2: 1500, dur: 0.05, vol: 0.015 * v, lp: 5000 }); },
   beamOn: ({ t, pan, v }) => { E.osc({ t, pan, f: 280, f2: 1250, dur: 0.24, vol: 0.09 * v }); E.noise({ t, pan, f: 800, f2: 5000, q: 1.2, dur: 0.22, vol: 0.08 * v }); },
   beamOff: ({ t, pan, v }) => { E.osc({ t, pan, f: 1100, f2: 180, dur: 0.28, vol: 0.07 * v }); E.noise({ t, pan, type: 'highpass', f: 5000, f2: 1500, dur: 0.2, vol: 0.04 * v }); },
+  // the club's build up and drop
+  riser: ({ t, v }) => {
+    E.noise({ t, f: 300, f2: 7000, q: 1.5, dur: 3, vol: 0.16 * v, a: 2.6 });
+    E.osc({ t, type: 'sawtooth', f: 110, f2: 880, dur: 3, vol: 0.05 * v, a: 2.6, lp: 600, lp2: 5000 });
+    // a snare roll that speeds up into the drop
+    let d = 0;
+    for (const [n, gap] of [[4, 0.24], [8, 0.12], [16, 0.06]] as const) for (let i = 0; i < n; i++) {
+      E.noise({ t: t + d, f: 1800, q: 0.8, dur: 0.06, vol: (0.05 + d / 3 * 0.12) * v });
+      d += gap;
+    }
+  },
+  drop: ({ t, v }) => {
+    E.osc({ t, f: 90, f2: 28, dur: 1.2, vol: 0.9 * v });
+    E.osc({ t, f: 150, f2: 45, slide: 0.12, dur: 0.3, vol: 0.6 * v });
+    E.noise({ t, type: 'highpass', f: 4500, dur: 1.6, vol: 0.22 * v, verb: 0.5 });
+    E.noise({ t, type: 'lowpass', f: 1800, f2: 200, dur: 0.6, vol: 0.4 * v });
+  },
+  floorLaunch: ({ t, pan, v }) => { E.noise({ t, pan, f: 500, f2: 3000, q: 1, dur: 0.35, vol: 0.14 * v }); E.osc({ t, pan, f: 300, f2: 900, dur: 0.25, vol: 0.05 * v }); },
   clank: ({ t, pan, v }) => {
     [1480, 2230, 3010].forEach((f, i) => E.osc({ t, pan, f, dur: 0.35, vol: (0.08 - i * 0.02) * v, verb: 0.2 }));
     E.noise({ t, pan, f: 3000, q: 4, dur: 0.06, vol: 0.2 * v });

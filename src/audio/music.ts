@@ -123,13 +123,52 @@ const brawl: Song = {
   },
 };
 
-const SONGS = { lobby: patio, match: brawl };
+// ---------------------------------------------------------------- Night Shift (the Nightclub)
+const CLUB_CHORDS = ['Am7', 'Fmaj7', 'Dm7', 'Em7'];
+const clap = (t: number, out: AudioNode, v = 1) => {
+  for (let i = 0; i < 3; i++) E.noise({ t: t + i * 0.011, f: 1300, q: 0.8, dur: i === 2 ? 0.14 : 0.03, vol: 0.2 * v, dest: out, verb: i === 2 ? 0.25 : 0 });
+};
+const nightShift: Song = {
+  bpm: 124, swing: 0, bars: 16,
+  step(bar, s, t, out, intensity, sl) {
+    const b = bar % 16;
+    const ch = CH[CLUB_CHORDS[Math.floor(b / 2) % 4]];
+    const hot = intensity > 0 || b >= 8;
+    // four on the floor
+    if (s % 4 === 0) E.osc({ t, f: 145, f2: 42, slide: 0.11, dur: 0.26, vol: 0.62, dest: out });
+    if (s === 4 || s === 12) clap(t, out);
+    // open hats on the off beat, ticking sixteenths when it gets going
+    if (s % 4 === 2) E.noise({ t, type: 'highpass', f: 7000, dur: 0.11, vol: 0.07, dest: out });
+    else if (hot && s % 2 === 1) E.noise({ t, type: 'highpass', f: 9000, dur: 0.025, vol: 0.03, dest: out });
+    // pumping off beat bass
+    if (s % 4 === 2) {
+      const m = ch[0] - 12 + (s === 14 && b % 2 === 1 ? 12 : 0);
+      E.osc({ t, type: 'sawtooth', f: mtof(m), dur: sl * 1.6, vol: 0.14, lp: 900, q: 6, dest: out });
+      E.osc({ t, f: mtof(m - 12), dur: sl * 1.6, vol: 0.12, dest: out });
+    }
+    // chord stabs, pushed off the beat
+    if (s === 3 || s === 11 || (hot && s === 14)) for (const m of ch)
+      E.osc({ t, type: 'sawtooth', f: mtof(m + 12), dur: sl * 1.2, vol: 0.028, lp: 2200, detune: 9, dest: out, verb: 0.3 });
+    // a soft pad under each pair of bars
+    if (s === 0 && b % 2 === 0) for (const m of ch)
+      E.osc({ t, type: 'triangle', f: mtof(m + 12), dur: sl * 32, vol: 0.022, a: 0.4, hold: sl * 20, dest: out, pan: (m % 2 ? 0.3 : -0.3) });
+    // bright arpeggio in the second half and when the floor goes off
+    if (hot) {
+      const notes = [...ch.map(m => m + 24), ...ch.map(m => m + 36)];
+      E.osc({ t, type: 'square', f: mtof(notes[(s * 3) % notes.length]), dur: sl * 0.8, vol: 0.022, lp: 3000, dest: out, pan: s % 2 ? 0.4 : -0.4 });
+    }
+  },
+};
+
+const SONGS = { lobby: patio, match: brawl, club: nightShift };
 export type SongName = keyof typeof SONGS;
 
 class Music {
   private song: Song | null = null;
   private name: SongName | null = null;
   private out: GainNode | null = null;
+  private filter: BiquadFilterNode | null = null;
+  private dropUntil = 0;
   private next = 0; private bar = 0; private s = 0;
   private timer: number | null = null;
   intensity = 0;
@@ -148,9 +187,26 @@ class Music {
     this.out = ctx.createGain();
     this.out.gain.setValueAtTime(0.0001, ctx.currentTime);
     this.out.gain.setTargetAtTime(1, ctx.currentTime, 0.4);
-    this.out.connect(E.musicBus);
+    // a filter on the whole track, swept down for the club's build ups
+    this.filter = ctx.createBiquadFilter(); this.filter.type = 'lowpass'; this.filter.frequency.value = 20000; this.filter.Q.value = 1.2;
+    this.out.connect(this.filter); this.filter.connect(E.musicBus);
     this.bar = 0; this.s = 0; this.next = ctx.currentTime + 0.1;
     if (this.timer === null) this.timer = window.setInterval(() => this.tick(), 25);
+  }
+
+  /** The build up before a drop: the music closes in over this many seconds. */
+  build(seconds: number) {
+    const ctx = E.ctx; if (!ctx || !this.filter) return;
+    const f = this.filter.frequency, t = ctx.currentTime;
+    f.cancelScheduledValues(t); f.setValueAtTime(f.value, t); f.exponentialRampToValueAtTime(380, t + seconds);
+  }
+
+  /** The drop: the filter snaps open and the track goes full for a while. */
+  drop() {
+    const ctx = E.ctx; if (!ctx || !this.filter) return;
+    const f = this.filter.frequency, t = ctx.currentTime;
+    f.cancelScheduledValues(t); f.setValueAtTime(20000, t);
+    this.dropUntil = t + 16;
   }
 
   private tick() {
@@ -161,7 +217,7 @@ class Music {
     if (this.next < ctx.currentTime - 0.1) this.next = ctx.currentTime + 0.05;
     while (this.next < ctx.currentTime + 0.12) {
       const swingOff = this.s % 2 === 1 ? song.swing * sl : 0;
-      song.step(this.bar, this.s, this.next + swingOff, this.out, this.intensity, sl);
+      song.step(this.bar, this.s, this.next + swingOff, this.out, this.intensity || (this.next < this.dropUntil ? 1 : 0), sl);
       this.next += sl;
       if (++this.s >= 16) { this.s = 0; this.bar = (this.bar + 1) % (song.bars * 4); }
     }

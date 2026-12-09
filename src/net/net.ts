@@ -1,5 +1,6 @@
 import Peer, { DataConnection, PeerOptions } from 'peerjs';
 
+import { ArenaId } from '../game/stage';
 import { CharId } from '../game/defs';
 import { Settings } from '../game/sim';
 import { Snap } from '../game/snapshot';
@@ -27,7 +28,7 @@ export type ToHost =
 export type ToClient =
   | { t: 'welcome'; you: number }
   | { t: 'lobby'; lobby: LobbyState }
-  | { t: 'start' }
+  | { t: 'start'; arena: ArenaId }
   | { t: 'snap'; s: Snap }
   | { t: 'back' }
   | { t: 'full' };

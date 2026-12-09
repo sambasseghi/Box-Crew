@@ -1,5 +1,5 @@
 import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
-import { STAGE, groundAt, roofAt } from './stage';
+import { STAGE, groundAt, roofAt, setStage, danceTiming, ArenaId } from './stage';
 
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
@@ -26,14 +26,14 @@ export interface Player {
   actBuf: number; actBufT: number; jumpBuf: number; coyote: number; hop: boolean; clingUsed: number; clingCd: number;
 }
 
-export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean }
+export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean; arena?: string }
 
-export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab';
+export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop';
 export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage' }
 
 export interface Game {
   frame: number; players: Player[]; timer: number; mode3d: number; sudden: boolean;
-  over: boolean; winner: string; settings: Settings; events: GameEvent[];
+  over: boolean; winner: string; settings: Settings; events: GameEvent[]; arena: ArenaId;
 }
 
 const G = 32, JUMP_V = 12, FPS = 60;
@@ -49,6 +49,9 @@ function newFx(): Fx {
 }
 
 export function createGame(entries: { id: number; name: string; char: CharId; team: number; bot?: boolean }[], settings: Settings): Game {
+  // the arena must already be a real one; the host turns "random" into one before this
+  const arena = (settings.arena === 'club' ? 'club' : 'garden') as ArenaId;
+  setStage(arena);
   const players: Player[] = entries.map((e, i) => ({
     id: e.id, name: e.name, char: e.char, team: e.team, bot: !!e.bot,
     x: STAGE.spawns[i % STAGE.spawns.length], y: 3, d: 0, vx: 0, vy: 0, vd: 0,
@@ -59,7 +62,7 @@ export function createGame(entries: { id: number; name: string; char: CharId; te
     fx: newFx(), input: 0, prev: 0, buf: 0, kos: 0,
     actBuf: 0, actBufT: 0, jumpBuf: 0, coyote: 0, hop: false, clingUsed: 0, clingCd: 0,
   }));
-  return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [] };
+  return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [], arena };
 }
 
 export const effChar = (p: Player): CharId => (p.fx.theft > 0 && p.fx.theftChar ? p.fx.theftChar : p.char);
@@ -450,7 +453,7 @@ function stepPlayer(g: Game, p: Player) {
   if (p.vy < -26) p.vy = -26;
   const px = p.x, py = p.y;
   p.x += p.vx / FPS; p.y += p.vy / FPS; p.d += p.vd / FPS;
-  if (in3d) collide3d(p);
+  if (in3d) collide3d(p, py);
   land(g, p, px, py);
   if (p.state === 'air' && !p.grounded && p.vy <= 0 && p.clingCd <= 0 && p.clingUsed < 2
       && Math.abs(p.x) >= 12.9 && Math.abs(p.x) <= 13.8 && p.vx * Math.sign(p.x) < 2 && p.y < 0.4 && p.y > -2.8) {
@@ -469,12 +472,13 @@ function setState2(p: Player, s: PState) {
   if (p.state !== s) { p.state = s; p.t = 0; }
 }
 
-function collide3d(p: Player) {
+function collide3d(p: Player, py = -Infinity) {
   for (const w of STAGE.walls3d) {
     // the house walls reach up to its roof; the shed's top is a platform at 3.1
     const ry = roofAt(Math.min(Math.max(p.x, w.x0), w.x1), Math.min(Math.max(p.d, w.d0), w.d1));
-    const top = ry !== null ? ry - 0.3 : 3;
-    if (p.x > w.x0 && p.x < w.x1 && p.d > w.d0 && p.d < w.d1 && p.y < top) {
+    const top = w.top ?? (ry !== null ? ry - 0.3 : 3);
+    // only push out from the side; dropping onto the top from above is a landing
+    if (p.x > w.x0 && p.x < w.x1 && p.d > w.d0 && p.d < w.d1 && p.y < top && py < top) {
       const opts = [p.x - w.x0, w.x1 - p.x, p.d - w.d0, w.d1 - p.d];
       const i = opts.indexOf(Math.min(...opts));
       if (i === 0) p.x = w.x0; else if (i === 1) p.x = w.x1; else if (i === 2) p.d = w.d0; else p.d = w.d1;
@@ -494,13 +498,18 @@ function land(g: Game, p: Player, px: number, py: number) {
     else if (p.y < gy - 0.3 && p.y > -3.2) {
       // inside the soil block from the side: push back out of the cut edge
       const pgy = groundAt(px);
-      if (pgy === null || py < gy - 0.3) { p.x = px; p.vx = 0; }
+      if (pgy === null || py < gy - 0.3) {
+        p.x = px; p.vx = 0;
+        // pushed back off a step: stand on the ground you came from
+        if (pgy !== null && p.y <= pgy + 0.01 && p.vy <= 0) { p.y = pgy; p.vy = 0; p.grounded = true; }
+      }
     }
   } else if (gy === null && p.y < 0 && p.y > -3.2 && py >= -3.2 && Math.abs(p.x) < 13.4 && onDepth) {
     p.x = p.x < 0 ? Math.min(p.x, -13.0) : Math.max(p.x, 13.0); p.vx = 0;
   }
   if (!p.grounded && p.drop <= 0 && p.vy <= 0) {
     for (const pl of STAGE.platforms) {
+      if (pl.only3d && g.mode3d <= 0) continue;
       if (p.x >= pl.x0 && p.x <= pl.x1 && py >= pl.y - 0.05 && p.y <= pl.y && (g.mode3d <= 0 || (p.d >= pl.d0 && p.d <= pl.d1))) {
         p.y = pl.y; p.vy = 0; p.grounded = true; p.onPlatform = true; break;
       }
@@ -607,12 +616,33 @@ export function step(g: Game, inputs: Record<number, number>) {
   g.frame++;
   for (const p of g.players) { p.prev = p.input; p.input = inputs[p.id] ?? 0; }
   for (const p of g.players) if (!p.out) stepPlayer(g, p);
+  danceFloor(g);
   for (const p of g.players) pickAnim(g, p);
   if (g.mode3d > 0) g.mode3d--;
   if (!g.settings.practice) {
     if (g.timer > 0) { g.timer--; if (g.timer === 0) timeUp(g); }
     checkWin(g);
   }
+}
+
+// The Nightclub's dance floor: a warning build up, then on the drop everyone standing on it goes flying.
+function danceFloor(g: Game) {
+  const d = STAGE.dance; if (!d) return;
+  const t = danceTiming(g.frame); if (!t) return;
+  if (t.until === d.warn) g.events.push({ k: 'buildup', x: 0, y: 0 });
+  if (t.until !== 0 || g.frame < d.first) return;
+  let n = 0;
+  for (const p of g.players) {
+    if (p.out || p.state === 'dead' || p.state === 'respawn' || p.state === 'cling') continue;
+    if (p.x < d.x0 || p.x > d.x1 || p.y > 0.4) continue;
+    if (g.mode3d > 0 && (p.d < d.d0 || p.d > d.d1)) continue;
+    p.vy = d.launchV; p.grounded = false; p.onPlatform = false; p.hop = false;
+    p.jumps = CHARS[effChar(p)].jumps - 1; p.fx.swimUsed = false;
+    if (p.state === 'idle' || p.state === 'run' || p.state === 'land' || p.state === 'air') { setState(p, 'air'); p.animStamp++; }
+    g.events.push({ k: 'bounce', x: p.x, y: p.y, who: p.id, n: 3 });
+    n++;
+  }
+  g.events.push({ k: 'drop', x: (d.x0 + d.x1) / 2, y: 0, n });
 }
 
 function sideOf(g: Game, p: Player) { return g.settings.teams ? 'team' + p.team : 'p' + p.id; }
