@@ -8,7 +8,7 @@ import { STAGE } from '../game/stage';
 import { engine } from '../audio/engine';
 import { Effects, TEX } from './fx';
 import { buildDodo } from './dodo';
-import { groundAt } from '../game/stage';
+import { groundAt, roofAt } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
 const MOVE_ANIMS = /_(Idle|Run|Sprint|Fall|Jump|Land|RageIdle|MogIdle)$/;
@@ -578,6 +578,7 @@ export class View {
     const gy = groundAt(cur.x);
     if (gy !== null && cur.y >= gy - 0.3 && (!in3d || (d >= STAGE.depth.front && d <= STAGE.depth.back + 0.5))) sy = gy;
     for (const pl of STAGE.platforms) if (cur.x >= pl.x0 && cur.x <= pl.x1 && cur.y >= pl.y - 0.05 && pl.y > sy && (!in3d || (d >= pl.d0 && d <= pl.d1))) sy = pl.y;
+    if (in3d) { const ry = roofAt(cur.x, d); if (ry !== null && cur.y >= ry - 0.1 && ry > sy) sy = ry; }
     for (const t of STAGE.trampolines) if (Math.abs(cur.x - t.x) < t.r * 0.85 && cur.y >= t.top - 0.1 && t.top > sy) sy = t.top - 0.06;
     if (sy === -Infinity || p.st === 'cling') { m.shadow.visible = false; return; }
     const k = Math.max(0, 1 - (cur.y - sy) / 7);

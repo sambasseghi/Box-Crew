@@ -1,5 +1,5 @@
 import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
-import { STAGE, groundAt } from './stage';
+import { STAGE, groundAt, roofAt } from './stage';
 
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
@@ -471,7 +471,10 @@ function setState2(p: Player, s: PState) {
 
 function collide3d(p: Player) {
   for (const w of STAGE.walls3d) {
-    if (p.x > w.x0 && p.x < w.x1 && p.d > w.d0 && p.d < w.d1 && p.y < 3) {
+    // the house walls reach up to its roof; the shed's top is a platform at 3.1
+    const ry = roofAt(Math.min(Math.max(p.x, w.x0), w.x1), Math.min(Math.max(p.d, w.d0), w.d1));
+    const top = ry !== null ? ry - 0.3 : 3;
+    if (p.x > w.x0 && p.x < w.x1 && p.d > w.d0 && p.d < w.d1 && p.y < top) {
       const opts = [p.x - w.x0, w.x1 - p.x, p.d - w.d0, w.d1 - p.d];
       const i = opts.indexOf(Math.min(...opts));
       if (i === 0) p.x = w.x0; else if (i === 1) p.x = w.x1; else if (i === 2) p.d = w.d0; else p.d = w.d1;
@@ -501,6 +504,13 @@ function land(g: Game, p: Player, px: number, py: number) {
       if (p.x >= pl.x0 && p.x <= pl.x1 && py >= pl.y - 0.05 && p.y <= pl.y && (g.mode3d <= 0 || (p.d >= pl.d0 && p.d <= pl.d1))) {
         p.y = pl.y; p.vy = 0; p.grounded = true; p.onPlatform = true; break;
       }
+    }
+  }
+  // standing on the house roof while the arena is 3D, following its slope
+  if (!p.grounded && g.mode3d > 0 && p.vy <= 0) {
+    const ry = roofAt(p.x, p.d);
+    if (ry !== null && ((p.y <= ry && py >= ry - 0.35) || (wasGrounded && p.y - ry < 0.25 && p.y - ry > -0.6))) {
+      p.y = ry; p.vy = 0; p.grounded = true;
     }
   }
   if (p.grounded) {
