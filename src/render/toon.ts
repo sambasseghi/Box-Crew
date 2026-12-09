@@ -25,6 +25,7 @@ uniform vec3 color;
 uniform vec3 lightDir;
 uniform float opacity;
 uniform float rim;
+uniform float flash;
 varying vec3 vWN;
 varying vec3 vVN;
 void main() {
@@ -32,6 +33,7 @@ void main() {
   vec3 c = d < 0.47 ? color * vec3(0.6, 0.56, 0.66) : (d > 0.96 ? color * 1.05 : color);
   float facing = 1.0 - abs(normalize(vVN).z);
   if (facing > 0.62) c += vec3(0.22, 0.2, 0.18) * rim;
+  c = mix(c, vec3(1.0, 0.97, 0.9), flash);
   gl_FragColor = vec4(c, opacity);
   #include <colorspace_fragment>
 }`;
@@ -67,7 +69,7 @@ export function makeToon(info: MatInfo): THREE.Material {
     return m;
   }
   const m = new THREE.ShaderMaterial({
-    uniforms: { color: { value: col }, lightDir: { value: LIGHT_DIR }, opacity: { value: info.alpha }, rim: { value: 1 } },
+    uniforms: { color: { value: col }, lightDir: { value: LIGHT_DIR }, opacity: { value: info.alpha }, rim: { value: 1 }, flash: { value: 0 } },
     vertexShader: toonVert, fragmentShader: toonFrag, transparent, depthWrite: !transparent,
   });
   m.name = info.name;

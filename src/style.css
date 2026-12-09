@@ -129,3 +129,20 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 2px solid #e4ddd0; }
   .pcard { width: 150px; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; animation: none !important; } }
+
+/* settings and the match menu */
+.sliders { display: flex; flex-direction: column; gap: 12px; }
+.slider { display: grid; grid-template-columns: 120px 1fr 48px; align-items: center; gap: 12px; font-weight: 800; font-size: 15px; }
+.slider b { text-align: right; font-size: 14px; }
+.slider input[type=range] { -webkit-appearance: none; appearance: none; height: 14px; padding: 0; border: 3px solid var(--ink); border-radius: 10px; background: #fff; }
+.slider input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 22px; height: 22px; border-radius: 50%; background: var(--sun); border: 3px solid var(--ink); cursor: pointer; }
+.slider input[type=range]::-moz-range-thumb { width: 18px; height: 18px; border-radius: 50%; background: var(--sun); border: 3px solid var(--ink); cursor: pointer; }
+.controls { border: 3px solid var(--ink); border-radius: 12px; background: #fff; padding: 8px 12px; }
+.controls summary { font-weight: 900; cursor: pointer; }
+.controls table { margin-top: 6px; font-size: 14px; }
+.menu .btn { width: 100%; }
+.btn.danger { color: #c92a10; }
+.pause .panel { animation: pop .14s ease-out; }
+@keyframes pop { from { transform: scale(.94); opacity: 0; } to { transform: none; opacity: 1; } }
+.screen-flash { position: fixed; inset: 0; background: #fff8e6; opacity: 0; pointer-events: none; z-index: 1; }
+#ui { z-index: 2; }

@@ -1,6 +1,8 @@
 # Box Crew
 
-A back garden platform fighter for 2 to 5 friends, played in the browser. Five fighters, one garden, and Devan's ultimate turns the whole fight 3D for 8 seconds.
+A back garden platform fighter for 2 to 5 friends, played in the browser. Five fighters, one garden, and Devan's ultimate turns the whole fight 3D for 25 seconds.
+
+Play it at https://box-crew.vercel.app
 
 ## Play locally
 
@@ -31,11 +33,15 @@ For testing without internet, run a local PeerJS server and add `?peer=127.0.0.1
 | Special | L |
 | Ultimate | U |
 | Dodge | Shift |
-| Controls and leave | Esc |
+| Small hop on the trampoline | Hold S or Down |
+| Menu | Tab or Esc |
 
 In 3D mode, W and S move in depth and Space jumps.
 
 ## Rules
+
+The trampoline on the lawn throws you up to the pergola or the treehouse. Hold down on it for a small hop instead.
+
 
 Everyone starts on 100 health. The lower your health, the further hits send you. You lose a life at zero health or if you fly past the edge of the screen. Three lives by default, and you come back on a cloud and can't be hit for 2 seconds.
 
@@ -43,12 +49,19 @@ The host can change lives, the timer, teams and friendly fire in the lobby. When
 
 Your ultimate charge and cooldowns are only shown to you. Everyone can see everyone's health and lives.
 
+Tab opens the menu with resume, settings and leave. Practice pauses while it's open. Online matches keep going for everyone else.
+
+## Sound
+
+All sound effects and both music tracks are made live in the browser with the Web Audio API, so there are no audio files. "Sunny Patio" plays in the menus and lobby, and "Garden Brawl" plays in matches and gets busier in 3D mode and sudden death. Master, music, effects and screen shake can be changed in settings and are saved in the browser.
+
 ## Project layout
 
 - `src/game` has the rules: fighters, moves, the stage and the simulation
 - `src/render` loads the models and draws the garden with the toon look
 - `src/net` connects players
-- `src/ui` has the in match HUD
+- `src/audio` has the sound engine, every sound effect, the music and the code that matches sounds to what happens
+- `src/ui` has the in match HUD and the settings panel
 - `scripts/prep-assets.mjs` trims the Blender exports into `public/assets`
 
 ## Assets

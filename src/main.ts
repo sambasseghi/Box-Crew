@@ -6,7 +6,14 @@ import { Hud } from './ui/hud';
 import { CHARS, CHAR_IDS, CharId } from './game/defs';
 import { Game, createGame, step, botInput, Settings, GameEvent } from './game/sim';
 import { snapshot, Snap } from './game/snapshot';
-import { HostNet, ClientNet, makeCode, LobbyState, LobbyPlayer, ToClient, ToHost } from './net/net';
+import { HostNet, ClientNet, makeCode, LobbyState, ToClient, ToHost } from './net/net';
+import { engine } from './audio/engine';
+import { music } from './audio/music';
+import { sfx } from './audio/sfx';
+import { SoundDirector } from './audio/director';
+import { settingsHtml, bindSettings } from './ui/settings';
+
+const director = new SoundDirector();
 
 const ui = document.getElementById('ui')!;
 const canvas = document.getElementById('game') as HTMLCanvasElement;
@@ -24,11 +31,14 @@ const S = {
   pendingEvents: [] as GameEvent[],
   pendingEventsNet: [] as GameEvent[],
   remoteInputs: {} as Record<number, number>,
+  remoteTaps: {} as Record<number, number>,
   localId: 0,
   hud: null as Hud | null,
   inMatch: false,
   lastSent: -1,
   sendTick: 0,
+  paused: false,
+  lobbyCount: 0,
 };
 
 const h = (html: string) => { ui.innerHTML = html; };
@@ -38,12 +48,23 @@ const $ = <T extends HTMLElement>(sel: string) => ui.querySelector(sel) as T;
 
 function title() {
   S.mode = 'menu'; S.inMatch = false; input.enable(false);
+  music.play('lobby');
   h(`<div class="screen title">
       <h1 class="logo">BOX<br>CREW</h1>
       <p class="tag">A back garden brawl for up to five friends</p>
       <button class="btn big" id="play">Play</button>
+      <button class="btn ghost" id="settings">Settings</button>
     </div>`);
   $('#play').onclick = account;
+  $('#settings').onclick = () => settingsScreen(title);
+}
+
+function settingsScreen(back: () => void) {
+  h(`<div class="screen"><div class="panel narrow">
+      <h2>Settings</h2>${settingsHtml()}
+      <button class="btn" id="done">Done</button></div></div>`);
+  bindSettings(ui);
+  $('#done').onclick = back;
 }
 
 function account() {
@@ -71,6 +92,7 @@ function account() {
 }
 
 function modes(err = '') {
+  music.play('lobby');
   h(`<div class="screen">
       <div class="panel">
         <h2>Hi ${esc(S.name)}</h2>
@@ -115,7 +137,7 @@ async function hostRoom() {
     pushLobby();
   };
   net.onMsg = (id, m: ToHost) => {
-    if (m.t === 'in') S.remoteInputs[id] = m.i;
+    if (m.t === 'in') { S.remoteInputs[id] = m.i; S.remoteTaps[id] = (S.remoteTaps[id] ?? 0) | m.i; }
     else if (m.t === 'pick' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.char = m.char; pushLobby(); }
     else if (m.t === 'team' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.team = m.team; pushLobby(); }
   };
@@ -151,6 +173,10 @@ async function joinRoom(code: string) {
 
 function lobbyScreen() {
   const L = S.lobby; if (!L) return;
+  music.play('lobby');
+  if (S.lobbyCount && L.players.length > S.lobbyCount) sfx('join');
+  else if (S.lobbyCount && L.players.length < S.lobbyCount) sfx('leave');
+  S.lobbyCount = L.players.length;
   const me = L.players.find(p => p.id === S.localId);
   const isHost = S.mode === 'host';
   const s = L.settings;
@@ -220,7 +246,7 @@ function leaveRoom() {
 function hostStart() {
   const L = S.lobby!;
   S.game = createGame(L.players.map(p => ({ id: p.id, name: p.name, char: p.char, team: p.team })), { ...L.settings });
-  S.remoteInputs = {};
+  S.remoteInputs = {}; S.remoteTaps = {};
   S.host!.broadcast({ t: 'start' });
   startMatchView();
 }
@@ -253,16 +279,20 @@ function practicePick() {
 // ------------------------------------------------------------ match view
 
 function startMatchView() {
-  S.inMatch = true; S.snap = null; S.pendingEvents = [];
+  S.inMatch = true; S.snap = null; S.pendingEvents = []; S.paused = false;
   view.clearPlayers();
-  h(`<div class="match"><div class="esc-hint">Esc for controls</div></div>`);
+  director.reset();
+  music.play('match');
+  sfx('start');
+  h(`<div class="match"><div class="esc-hint">Tab for menu</div></div>`);
   S.hud = new Hud($('.match'), S.localId);
   input.enable(true);
 }
 
 function endMatchView() {
-  S.inMatch = false; input.enable(false);
+  S.inMatch = false; S.paused = false; input.enable(false);
   S.hud?.destroy(); S.hud = null; S.snap = null; S.game = null;
+  director.reset();
   view?.clearPlayers();
 }
 
@@ -280,26 +310,63 @@ function showResults(snap: Snap) {
   if (again) again.onclick = () => { S.host!.broadcast({ t: 'back' }); endMatchView(); lobbyScreen(); };
 }
 
-function togglePause() {
-  if (!S.inMatch) return;
+// Tab (or Esc) opens the match menu. Practice pauses; online matches keep going for everyone else.
+function toggleMenu() {
+  if (!S.inMatch || $('.results')) return;
   const ex = $('.pause');
-  if (ex) { ex.remove(); input.enable(true); return; }
+  if (ex) { ex.remove(); input.enable(true); S.paused = false; sfx('back'); return; }
   input.enable(false);
+  S.paused = S.mode === 'practice';
+  sfx('click');
   const el = document.createElement('div');
   el.className = 'pause';
-  el.innerHTML = `<div class="panel narrow"><h2>Controls</h2>
-    <table class="keys">
-      <tr><td>Move</td><td>A D or arrows</td></tr><tr><td>Jump</td><td>W, Up or Space</td></tr>
-      <tr><td>Drop through / fast fall</td><td>S or Down</td></tr><tr><td>Light attack</td><td>J</td></tr>
-      <tr><td>Heavy attack</td><td>K</td></tr><tr><td>Special</td><td>L</td></tr>
-      <tr><td>Ultimate</td><td>U</td></tr><tr><td>Dodge</td><td>Shift</td></tr></table>
-    <p class="note">The match keeps going while this is open.</p>
-    <div class="row between"><button class="link" id="quit">Leave match</button><button class="btn" id="resume">Resume</button></div></div>`;
+  const main = () => {
+    el.innerHTML = `<div class="panel narrow menu">
+      <h2>${S.paused ? 'Paused' : 'Menu'}</h2>
+      <button class="btn" id="resume">Resume</button>
+      <button class="btn ghost" id="opts">Settings</button>
+      <button class="btn ghost danger" id="quit">Leave match</button>
+      <p class="note">${S.paused ? 'Practice is paused while this is open.' : 'The match keeps going while this is open.'}</p></div>`;
+    (el.querySelector('#resume') as HTMLElement).onclick = toggleMenu;
+    (el.querySelector('#opts') as HTMLElement).onclick = opts;
+    (el.querySelector('#quit') as HTMLElement).onclick = () => {
+      sfx('leave');
+      if (S.mode === 'practice') { endMatchView(); modes(); } else leaveRoom();
+    };
+    (el.querySelector('#resume') as HTMLElement).focus();
+  };
+  const opts = () => {
+    el.innerHTML = `<div class="panel narrow"><h2>Settings</h2>${settingsHtml()}<button class="btn" id="back">Back</button></div>`;
+    bindSettings(el);
+    (el.querySelector('#back') as HTMLElement).onclick = main;
+  };
+  main();
   $('.match').appendChild(el);
-  (el.querySelector('#resume') as HTMLElement).onclick = togglePause;
-  (el.querySelector('#quit') as HTMLElement).onclick = () => { if (S.mode === 'practice') { endMatchView(); modes(); } else leaveRoom(); };
 }
-window.addEventListener('keydown', e => { if (e.key === 'Escape') togglePause(); });
+window.addEventListener('keydown', e => {
+  if (e.key === 'Tab' || e.key === 'Escape') {
+    if (S.inMatch) { e.preventDefault(); if (!e.repeat) toggleMenu(); }
+  }
+});
+
+// sounds for every button and the first click that allows audio at all
+let lastHover: Element | null = null;
+ui.addEventListener('pointerover', e => {
+  const b = (e.target as HTMLElement).closest('button, .char, summary');
+  if (b && b !== lastHover && !(b as HTMLButtonElement).disabled) sfx('hover');
+  lastHover = b;
+});
+ui.addEventListener('click', e => {
+  const b = (e.target as HTMLElement).closest('button, summary') as HTMLElement | null;
+  if (!b || (b as HTMLButtonElement).disabled) return;
+  if (b.closest('.pause')) return; // the menu plays its own sounds
+  if (b.classList.contains('char')) sfx('pick', { p: 0.9 + CHAR_IDS.indexOf(b.dataset.char as CharId) * 0.06 });
+  else if (b.classList.contains('link')) sfx('back');
+  else sfx('click');
+});
+const unlock = () => engine.unlock();
+window.addEventListener('pointerdown', unlock);
+window.addEventListener('keydown', unlock);
 
 // ------------------------------------------------------------ loop
 
@@ -311,13 +378,16 @@ const STEP = 1 / 60;
 function simulate(now: number) {
   const dt = Math.min(0.1, (now - simLast) / 1000); simLast = now;
   const drawing = !document.hidden;
-  if (S.inMatch && S.game && (S.mode === 'host' || S.mode === 'practice')) {
+  if (S.inMatch && S.game && (S.mode === 'host' || S.mode === 'practice') && !S.paused) {
     acc += dt;
     while (acc >= STEP) {
       acc -= STEP;
-      const inputs: Record<number, number> = { ...S.remoteInputs, [S.localId]: input.get() };
+      const inputs: Record<number, number> = { [S.localId]: input.get() };
+      for (const k in S.remoteInputs) inputs[k] = S.remoteInputs[k] | (S.remoteTaps[k] ?? 0);
+      S.remoteTaps = {};
       if (S.mode === 'practice') for (const p of S.game.players) if (p.bot) inputs[p.id] = botInput(S.game, p);
       step(S.game, inputs);
+      input.consume();
       if (drawing) S.pendingEvents.push(...S.game.events);
       if (S.mode === 'host') {
         S.pendingEventsNet.push(...S.game.events);
@@ -332,7 +402,7 @@ function simulate(now: number) {
   } else acc = 0;
   if (S.inMatch && S.mode === 'client' && S.client) {
     const i = input.get();
-    if (i !== S.lastSent || ++S.sendTick >= 6) { S.client.send({ t: 'in', i }); S.lastSent = i; S.sendTick = 0; }
+    if (i !== S.lastSent || ++S.sendTick >= 6) { S.client.send({ t: 'in', i }); S.lastSent = i; S.sendTick = 0; input.consume(); }
   }
   if (!drawing) S.pendingEvents = [];
 }
@@ -342,7 +412,8 @@ function frame(now: number) {
   simulate(now);
   if (S.inMatch && S.snap) {
     const snap = { ...S.snap, events: S.pendingEvents };
-    view.update(snap, dt, S.localId);
+    director.update(S.snap, S.pendingEvents, S.localId, S.paused ? 0 : dt);
+    view.update(snap, S.paused ? 0 : dt, S.localId);
     S.pendingEvents = [];
     if (S.hud && ++hudTick % 3 === 0) S.hud.update(S.snap);
     if (S.snap.over) showResults(S.snap);
@@ -369,7 +440,7 @@ async function boot() {
   h(`<div class="screen title"><h1 class="logo">BOX<br>CREW</h1><div class="loading"><i id="bar"></i></div><p class="tag">Loading the garden…</p></div>`);
   const assets = await loadAssets(f => { const b = document.getElementById('bar'); if (b) b.style.width = Math.round(f * 100) + '%'; });
   view = new View(canvas, assets);
-  if ((window as any).__bc) (window as any).__view = view;
+  if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; }
   requestAnimationFrame(frame);
   startTicker();
   title();

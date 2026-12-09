@@ -8,17 +8,21 @@ const MAP: Record<string, number> = {
 };
 
 let bits = 0;
+// keys pressed since the game last read input, so a very quick tap is never lost
+let tapped = 0;
 let enabled = false;
 
 window.addEventListener('keydown', e => {
   if (!enabled) return;
   const b = MAP[e.code];
-  if (b) { bits |= b; e.preventDefault(); }
+  if (b) { bits |= b; tapped |= b; e.preventDefault(); }
 });
 window.addEventListener('keyup', e => { const b = MAP[e.code]; if (b) bits &= ~b; });
-window.addEventListener('blur', () => { bits = 0; });
+window.addEventListener('blur', () => { bits = 0; tapped = 0; });
 
 export const input = {
-  get: () => (enabled ? bits : 0),
-  enable(on: boolean) { enabled = on; if (!on) bits = 0; },
+  get: () => (enabled ? bits | tapped : 0),
+  /** Call once the game has used the current input. */
+  consume() { tapped = 0; },
+  enable(on: boolean) { enabled = on; if (!on) { bits = 0; tapped = 0; } },
 };

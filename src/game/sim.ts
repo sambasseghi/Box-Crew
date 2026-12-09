@@ -21,12 +21,13 @@ export interface Player {
   anim: string; animStamp: number; animDur: number;
   inv: number; freeze: number; drop: number; dodgeCd: number; specialCd: number;
   chain: number; lastLight: number; stunLeft: number; lastHitBy: number;
-  fx: Fx; input: number; prev: number; kos: number;
+  fx: Fx; input: number; prev: number; buf: number; kos: number;
 }
 
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean }
 
-export interface GameEvent { k: 'hit' | 'ko' | 'riff' | 'slam' | 'heal' | 'laser' | 'ult' | 'respawn'; x: number; y: number; big?: boolean; who?: number }
+export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce';
+export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number }
 
 export interface Game {
   frame: number; players: Player[]; timer: number; mode3d: number; sudden: boolean;
@@ -34,6 +35,8 @@ export interface Game {
 }
 
 const G = 32, JUMP_V = 12, FPS = 60;
+export const MODE3D_FRAMES = 25 * FPS;
+const BOUNCE_V = 20.8, SOFT_BOUNCE_V = 7;
 
 function newFx(): Fx {
   return { rage: 0, tired: 0, mog: 0, love: 0, loveNext: 1800 + Math.floor(Math.random() * 900), sprint: 0, still: 0,
@@ -48,7 +51,7 @@ export function createGame(entries: { id: number; name: string; char: CharId; te
     health: 100, lives: settings.lives, meter: 0, out: false,
     state: 'air', t: 0, move: '', hitIds: [], hitTimers: {}, anim: '', animStamp: 0, animDur: 0,
     inv: 0, freeze: 0, drop: 0, dodgeCd: 0, specialCd: 0, chain: 0, lastLight: 0, stunLeft: 0, lastHitBy: -1,
-    fx: newFx(), input: 0, prev: 0, kos: 0,
+    fx: newFx(), input: 0, prev: 0, buf: 0, kos: 0,
   }));
   return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [] };
 }
@@ -94,13 +97,13 @@ function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: numbe
   const vc = effChar(v);
   // Devan's Belly Bounce sends the attacker flying instead
   if (vc === 'devan' && v.state === 'dodge' && v.t >= 3 && v.t <= 26) {
-    knock(g, v, a, { dmg: 0, base: 9, growth: 0, angle: 40 }, -dirX, -dirD);
-    g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: false });
+    knock(g, v, a, { dmg: 0, base: 9, growth: 0, angle: 40 }, -dirX, -dirD, true);
+    g.events.push({ k: 'bounce', x: v.x, y: v.y + 1, who: v.id, n: 2 });
     return;
   }
   if (hit.special && v.char === 'praneel' && v.fx.theft <= 0) {
     v.fx.copy = effChar(a);
-    if (v.state === 'special' && v.move === 'copyStance') { g.events.push({ k: 'hit', x: v.x, y: v.y + 1 }); return; }
+    if (v.state === 'special' && v.move === 'copyStance') { g.events.push({ k: 'clank', x: v.x, y: v.y + 1, who: v.id }); return; }
   }
   const dmg = hit.dmg * statScale.power(stats(a));
   v.health = Math.max(0, v.health - dmg);
@@ -108,17 +111,18 @@ function applyHit(g: Game, a: Player, v: Player, hit: { dmg: number; base: numbe
   v.meter = Math.min(100, v.meter + dmg * 0.6);
   v.lastHitBy = a.id; v.fx.still = 0;
   if (v.health <= 0) {
-    knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD);
+    knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD, true);
+    g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: true, who: v.id, dmg });
     ko(g, v);
     return;
   }
   const armoured = hit.light && (vc === 'devan' || v.fx.rage > 0);
-  if (armoured) { v.freeze = 3; a.freeze = 3; g.events.push({ k: 'hit', x: v.x, y: v.y + 1 }); return; }
+  if (armoured) { v.freeze = 3; a.freeze = 3; g.events.push({ k: 'clank', x: v.x, y: v.y + 1, who: v.id, dmg }); return; }
   knock(g, a, v, hit, dirX, dirD);
   if (hit.stun) { v.freeze += hit.stun; }
 }
 
-function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number }, dirX: number, dirD = 0) {
+function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; growth: number; angle: number }, dirX: number, dirD = 0, quiet = false) {
   const lowHp = Math.pow(1 - v.health / 100, 1.5);
   const kb = (hit.base + hit.growth * hit.dmg * (0.4 + 2.6 * lowHp)) / statScale.weight(stats(v));
   const ang = hit.angle * Math.PI / 180;
@@ -130,7 +134,7 @@ function knock(g: Game, a: Player, v: Player, hit: { dmg: number; base: number; 
   setState(v, kb > 11 ? 'launch' : 'hitstun'); v.stunLeft = stun;
   const lag = Math.round(3 + hit.dmg / 3);
   v.freeze = lag; a.freeze = Math.max(a.freeze, lag);
-  g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: kb > 11 });
+  if (!quiet) g.events.push({ k: 'hit', x: v.x, y: v.y + 1, big: kb > 11, who: v.id, dmg: hit.dmg });
 }
 
 function ko(g: Game, p: Player) {
@@ -247,7 +251,7 @@ function ultTick(g: Game, p: Player) {
     if (t === 55) {
       for (const v of g.players) if (canHit(g, p, v) && Math.abs(v.x - p.x) < 3.5 && Math.abs(v.y - p.y) < 2.5)
         applyHit(g, p, v, { dmg: 18, base: 9, growth: 0.7, angle: 70, stun: 20 }, Math.sign(v.x - p.x) || 1);
-      g.mode3d = 480;
+      g.mode3d = MODE3D_FRAMES;
       g.events.push({ k: 'slam', x: p.x, y: p.y });
     }
   }
@@ -285,7 +289,8 @@ function toFree(p: Player) {
 // ---------------------------------------------------------------- per player step
 
 function stepPlayer(g: Game, p: Player) {
-  const inp = p.input, pr = inp & ~p.prev;
+  const inp = p.input;
+  let pr = (inp & ~p.prev) | p.buf;
   const fx = p.fx, c = effChar(p), def = CHARS[c];
   // timers
   for (const k of ['rage', 'tired', 'mog', 'love', 'laser', 'beam', 'hidden', 'laserCd'] as const) if (fx[k] > 0) fx[k]--;
@@ -297,6 +302,10 @@ function stepPlayer(g: Game, p: Player) {
   if (p.drop > 0) p.drop--;
   if (p.char === 'sam' && fx.rage === 1) { setState(p, 'busy', 'rageEnd'); p.animDur = 90; fx.tired = 90; }
   if (c === 'ben') { if (fx.love <= 0 && --fx.loveNext <= 0) { fx.love = 480; fx.loveNext = 1800 + Math.floor(Math.random() * 900); } }
+
+  // hit pause: attacker and victim both hold still for a few frames on a solid hit
+  if (p.freeze > 0 && p.state !== 'dead') { p.freeze--; p.buf = pr; return; }
+  p.buf = 0;
   p.t++;
 
   if (p.state === 'dead') {
@@ -377,9 +386,9 @@ function stepPlayer(g: Game, p: Player) {
     if (dirX !== 0) p.facing = dirX;
     if (c === 'dixon' && p.grounded && dirX !== 0 && Math.abs(p.vx) > 4) fx.sprint = Math.min(160, fx.sprint + 1); else if (c === 'dixon' && dirX === 0) fx.sprint = 0;
     if (jumpPressed) {
-      if (p.grounded) { p.vy = JUMP_V * (0.95 + 0.01 * stats(p).air); p.grounded = false; p.jumps = def.jumps - 1; setState(p, 'air'); }
-      else if (p.jumps > 0) { p.vy = JUMP_V * 0.92; p.jumps--; setState(p, 'air'); }
-      else if (c === 'sam' && !fx.swimUsed) { fx.swimUsed = true; fx.swim = 36; p.vy = 10; p.vx = p.facing * 5; setState(p, 'air'); }
+      if (p.grounded) { p.vy = JUMP_V * (0.95 + 0.01 * stats(p).air); p.grounded = false; p.jumps = def.jumps - 1; setState(p, 'air'); g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 1 }); }
+      else if (p.jumps > 0) { p.vy = JUMP_V * 0.92; p.jumps--; setState(p, 'air'); p.animStamp++; g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 2 }); }
+      else if (c === 'sam' && !fx.swimUsed) { fx.swimUsed = true; fx.swim = 36; p.vy = 10; p.vx = p.facing * 5; setState(p, 'air'); g.events.push({ k: 'jump', x: p.x, y: p.y, who: p.id, n: 3 }); }
     }
     if (!in3d && (pr & B.DOWN)) {
       if (p.grounded && p.onPlatform) { p.drop = 14; p.grounded = false; p.y -= 0.05; }
@@ -394,7 +403,6 @@ function stepPlayer(g: Game, p: Player) {
   if (c === 'praneel' && p.grounded && p.state === 'idle' && inp === 0) fx.still++; else if (inp !== 0 || p.state !== 'idle') fx.still = 0;
 
   // ---- physics
-  if (p.freeze > 0) { p.freeze--; return; }
   if (p.state !== 'respawn' && !(p.state === 'ult' && effChar(p) === 'devan' && p.t < 25)) p.vy -= G / FPS * (p.vy < 0 && (inp & B.DOWN) && !in3d ? 1.4 : 1);
   if (p.vy < -26) p.vy = -26;
   const px = p.x, py = p.y;
@@ -423,7 +431,8 @@ function collide3d(p: Player) {
 }
 
 function land(g: Game, p: Player, px: number, py: number) {
-  const wasGrounded = p.grounded;
+  const wasGrounded = p.grounded, fallV = p.vy;
+  if (bounce(g, p, py, wasGrounded)) return;
   p.grounded = false; p.onPlatform = false;
   const onDepth = g.mode3d <= 0 || (p.d >= STAGE.depth.front && p.d <= STAGE.depth.back + 0.5);
   const gy = groundAt(p.x);
@@ -445,10 +454,33 @@ function land(g: Game, p: Player, px: number, py: number) {
     }
   }
   if (p.grounded) {
+    if (!wasGrounded) g.events.push({ k: 'land', x: p.x, y: p.y, who: p.id, big: fallV < -16 });
     p.jumps = CHARS[effChar(p)].jumps; p.fx.swimUsed = false;
     if (!wasGrounded && (p.state === 'air')) setState(p, 'land');
     if (p.state === 'launch' || p.state === 'hitstun') { if (p.vy <= 0 && p.stunLeft < 6) toFree(p); }
   } else if (p.state === 'idle' || p.state === 'run' || p.state === 'land') setState(p, 'air');
+}
+
+// Trampoline: landing on it, or walking onto it, throws you up to the high platforms.
+// Holding down on it gives a small hop instead so you can cross it.
+function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
+  if (p.vy > 0) return false;
+  for (const t of STAGE.trampolines) {
+    if (Math.abs(p.x - t.x) > t.r) continue;
+    if (g.mode3d > 0 && Math.abs(p.d - t.d) > t.r) continue;
+    const fromAbove = p.y <= t.top && py >= t.top - 0.35;
+    const walkedOn = wasGrounded && p.y <= t.top && p.y >= -0.1;
+    if (!fromAbove && !walkedOn) continue;
+    const soft = (p.input & B.DOWN) !== 0;
+    p.y = t.top; p.grounded = false; p.onPlatform = false;
+    p.vy = soft ? SOFT_BOUNCE_V : Math.max(BOUNCE_V, -p.vy * 0.6);
+    const def = CHARS[effChar(p)];
+    p.jumps = def.jumps - 1; p.fx.swimUsed = false;
+    if (p.state === 'idle' || p.state === 'run' || p.state === 'land' || p.state === 'air') { setState(p, 'air'); p.animStamp++; }
+    g.events.push({ k: 'bounce', x: t.x, y: t.top, who: p.id, n: soft ? 0 : 1 });
+    return true;
+  }
+  return false;
 }
 
 function laserHits(g: Game, p: Player, beam: boolean) {
@@ -549,22 +581,71 @@ function timeUp(g: Game) {
   }
 }
 
-// ---------------------------------------------------------------- simple practice bot
+// ---------------------------------------------------------------- practice bot
+// Keeps a few metres away, darts in to attack, then backs off again.
+
+interface BotMem { mode: 'space' | 'engage' | 'retreat'; timer: number; gap: number; hp: number; shuffle: number; combo: number }
+const botMem = new Map<number, BotMem>();
 
 export function botInput(g: Game, p: Player): number {
   if (p.out || p.state === 'dead') return 0;
-  const foes = g.players.filter(q => q.id !== p.id && !q.out && q.state !== 'dead');
+  const foes = g.players.filter(q => q.id !== p.id && !q.out && q.state !== 'dead' && canHit(g, p, q));
   if (!foes.length) return 0;
   const t = foes.reduce((a, b) => (Math.abs(a.x - p.x) < Math.abs(b.x - p.x) ? a : b));
+  let m = botMem.get(p.id);
+  if (!m || g.frame < 5) { m = { mode: 'space', timer: 90, gap: 4.5, hp: p.health, shuffle: 0, combo: 0 }; botMem.set(p.id, m); }
   let inp = 0;
-  const dx = t.x - p.x;
-  // get back to the stage
-  if (p.x < -12.5) inp |= B.RIGHT; else if (p.x > 12.5) inp |= B.LEFT;
-  else if (Math.abs(dx) > 1.3) inp |= dx > 0 ? B.RIGHT : B.LEFT;
-  else if (g.frame % 50 < 2) inp |= Math.random() < 0.7 ? B.LIGHT : B.HEAVY;
-  if (p.y < -0.5 && p.vy < 0 && g.frame % 12 === 0) inp |= B.UP;
-  if (t.y > p.y + 2 && p.grounded && g.frame % 40 === 0) inp |= B.UP;
-  if (g.frame % 240 === 120 && Math.abs(dx) < 4) inp |= B.SPECIAL;
+  const dx = t.x - p.x, adx = Math.abs(dx), toward = dx > 0 ? B.RIGHT : B.LEFT, away = dx > 0 ? B.LEFT : B.RIGHT;
+  const edge = 11.5;
+
+  // off the stage: get back
+  if (p.x < -12.5 || p.x > 12.5 || p.y < -0.5) {
+    inp |= p.x < 0 ? B.RIGHT : B.LEFT;
+    if (p.vy < 0 && g.frame % 10 === 0) inp |= B.UP;
+    return inp;
+  }
+
+  // took a hit: sometimes dodge, otherwise back off
+  if (p.health < m.hp - 0.5) {
+    if (p.dodgeCd <= 0 && Math.random() < 0.3) inp |= B.DODGE;
+    else if (Math.random() < 0.6) { m.mode = 'retreat'; m.timer = 30 + Math.random() * 30; }
+  }
+  m.hp = p.health;
+  m.timer--;
+
+  const cornered = (dx > 0 && p.x < -edge + 1.5) || (dx < 0 && p.x > edge - 1.5);
+  switch (m.mode) {
+    case 'space': {
+      if (adx < m.gap - 0.8 && !cornered) inp |= away;
+      else if (adx > m.gap + 1.2) inp |= toward;
+      else if (--m.shuffle <= 0) { m.shuffle = 20 + Math.random() * 40; if (Math.random() < 0.4) inp |= Math.random() < 0.5 ? toward : away; }
+      if (g.frame % 70 === 0 && Math.random() < 0.3) inp |= B.UP;
+      if (m.timer <= 0 || cornered) { m.mode = 'engage'; m.timer = 120; m.combo = Math.random() < 0.45 ? 2 : 1; }
+      break;
+    }
+    case 'engage': {
+      const busy = p.state === 'attack' || p.state === 'special' || p.state === 'ult';
+      if (busy) break;
+      if (adx > 1.0 || Math.abs(t.y - p.y) > 1.5) inp |= toward;
+      else {
+        if (p.grounded) p.facing = dx > 0 ? 1 : -1;
+        const r = Math.random();
+        if (p.meter >= 100 && r < 0.5) inp |= B.ULT;
+        else if (p.specialCd <= 0 && r < 0.2) inp |= B.SPECIAL;
+        else inp |= r < 0.7 ? B.LIGHT : B.HEAVY;
+        if (--m.combo <= 0) { m.mode = 'retreat'; m.timer = 30 + Math.random() * 35; }
+      }
+      if (t.y > p.y + 2 && p.grounded && g.frame % 30 === 0) inp |= B.UP;
+      if (m.timer <= 0) { m.mode = 'retreat'; m.timer = 30; }
+      break;
+    }
+    case 'retreat': {
+      // wait for the attack to finish, then back off
+      if (p.state === 'idle' || p.state === 'run' || p.state === 'air') { if (!cornered) inp |= away; else inp |= B.UP; }
+      if (m.timer <= 0) { m.mode = 'space'; m.timer = 50 + Math.random() * 100; m.gap = 3.5 + Math.random() * 2; }
+      break;
+    }
+  }
   return inp;
 }
 
