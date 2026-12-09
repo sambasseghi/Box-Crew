@@ -3,6 +3,7 @@ import { makeToon, makeOutline } from './toon';
 import { STAGES } from '../game/stage';
 import { GameEvent } from '../game/sim';
 import { TEX } from './fx';
+import { Npc } from './npc';
 
 // The Nightclub's moving parts, plus a plain blockout of the room.
 // The blockout is temporary: it stands in for the Blender model until Sam approves the draft.
@@ -23,7 +24,8 @@ export class ClubFloor {
   private ball!: THREE.Mesh;
   private sparkles: { s: THREE.Sprite; a: number; y: number; r: number }[] = [];
   private beams: { m: THREE.Mesh; mat: THREE.ShaderMaterial; phase: number; base: THREE.Color }[] = [];
-  private lasers: { m: THREE.Mesh; phase: number }[] = [];
+  private lasers: { m: THREE.Mesh; dot: THREE.Sprite; x: number; side: number; phase: number }[] = [];
+  private people: Npc[] = [];
 
   constructor() {
     this.group.add(this.block);
@@ -32,6 +34,26 @@ export class ClubFloor {
     this.buildMirrorBall();
     this.buildBeams();
     this.buildLasers();
+    this.buildPeople();
+  }
+
+  // ---- the DJ behind the decks, and a few people dancing at the back
+  private buildPeople() {
+    const dj = new Npc({ skin: [0.42, 0.25, 0.16], hair: [0.03, 0.02, 0.02], hairStyle: 'short', top: [0.78, 0.78, 0.82],
+      bottom: [0.1, 0.12, 0.2], bottomStyle: 'trousers', shoes: [0.9, 0.9, 0.9], headphones: true, dance: 'dj' });
+    // he stands on a low step behind the decks so he shows above the booth
+    dj.root.position.set(10.75, 1.5, -1.75); dj.root.scale.setScalar(1.15); dj.root.rotation.y = -0.2;
+    const dancers = [
+      new Npc({ skin: [0.85, 0.62, 0.48], hair: [0.55, 0.36, 0.14], hairStyle: 'long', top: [0.45, 0.12, 0.7],
+        bottom: [0.45, 0.12, 0.7], bottomStyle: 'dress', shoes: [0.05, 0.05, 0.06], dance: 'wave', phase: 0.1 }),
+      new Npc({ skin: [0.35, 0.2, 0.12], hair: [0.03, 0.02, 0.02], hairStyle: 'bun', top: [0.95, 0.75, 0.2],
+        bottom: [0.12, 0.16, 0.32], bottomStyle: 'trousers', shoes: [0.9, 0.9, 0.9], dance: 'sway', phase: 0.35 }),
+      new Npc({ skin: [0.7, 0.5, 0.36], hair: [0.12, 0.06, 0.03], hairStyle: 'pony', top: [0.1, 0.65, 0.75],
+        bottom: [0.05, 0.05, 0.06], bottomStyle: 'skirt', shoes: [0.85, 0.15, 0.45], dance: 'groove', phase: 0.6 }),
+    ];
+    const spots: [number, number, number][] = [[-2.8, 5.6, 0.25], [0.5, 6.2, -0.1], [3.2, 5.5, -0.3]];
+    dancers.forEach((n, i) => { const [x, d, turn] = spots[i]; n.root.position.set(x, 0, -d); n.root.rotation.y = turn; n.root.scale.setScalar(1.12); });
+    for (const n of [dj, ...dancers]) { this.group.add(n.root); this.people.push(n); }
   }
 
   /** Swap the plain blockout for the Blender model once it has loaded. */
@@ -118,17 +140,20 @@ export class ClubFloor {
     });
   }
 
-  // ---- lasers fanning out from the DJ booth, on for a while after each drop
+  // ---- lasers from the lighting rig, sweeping down across the floor after a drop and in the build up
   private buildLasers() {
-    const geo = new THREE.CylinderGeometry(0.018, 0.018, 1, 6).translate(0, 0.5, 0);
-    for (let i = 0; i < 6; i++) {
-      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: i % 2 ? 0x3bff9a : 0xff3bd0, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
-      m.position.set(9.8, 2.5, -0.6);
-      m.scale.set(1, 22, 1);
+    const geo = new THREE.CylinderGeometry(0.02, 0.02, 1, 6).translate(0, 0.5, 0);
+    const emitters: [number, number][] = [[-3.5, 1], [-3.5, 1], [-3.5, 1], [3.5, -1], [3.5, -1], [3.5, -1]];
+    emitters.forEach(([x, side], i) => {
+      const colour = i % 3 === 1 ? 0x3bff9a : i % 3 === 2 ? 0x25d4ff : 0xff3bd0;
+      const m = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({ color: colour, transparent: true, blending: THREE.AdditiveBlending, depthWrite: false, toneMapped: false }));
+      m.position.set(x, 6.18, 1.9);
       m.visible = false;
-      this.group.add(m);
-      this.lasers.push({ m, phase: i * 0.55 });
-    }
+      const dot = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: colour, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      dot.scale.setScalar(0.5); dot.visible = false;
+      this.group.add(m, dot);
+      this.lasers.push({ m, dot, x, side, phase: (i % 3) * 0.9 });
+    });
   }
 
   update(dt: number, timing: { until: number; building: boolean } | null, events: GameEvent[]) {
@@ -151,11 +176,20 @@ export class ClubFloor {
       b.m.rotation.x = Math.cos(this.t * 0.5 * wild + b.phase * 0.7) * 0.35;
       b.mat.uniforms.k.value = (0.12 + 0.2 * onBeat) * (this.hot > 0 ? 1.6 : 1) + this.flash * 0.4;
     }
+    const lasersOn = this.hot > 0 || (timing?.building ?? false);
     for (const l of this.lasers) {
-      l.m.visible = this.hot > 0 || (timing?.building ?? false);
-      l.m.rotation.z = Math.PI / 2 + 0.05 + Math.sin(this.t * 1.4 + l.phase) * 0.28 + l.phase * 0.06;
-      l.m.rotation.x = Math.sin(this.t * 0.9 + l.phase) * 0.15;
+      l.m.visible = lasersOn; l.dot.visible = lasersOn;
+      if (!lasersOn) continue;
+      // pointing down from the rig, swinging out to the side; the beam stops where it meets the floor
+      const a = Math.PI - l.side * (0.25 + 0.55 * (0.5 + 0.5 * Math.sin(this.t * 1.3 + l.phase)));
+      const dx = -Math.sin(a), dy = Math.cos(a);
+      const len = Math.min(16, 6.18 / Math.max(0.25, -dy));
+      l.m.rotation.set(0, 0, a); l.m.scale.set(1, len, 1);
+      l.dot.position.set(l.x + dx * len, 6.18 + dy * len + 0.05, 1.9);
+      l.dot.scale.setScalar(0.4 + 0.2 * Math.sin(this.t * 20 + l.phase));
     }
+    // the people move on the beat, harder after a drop
+    for (const n of this.people) n.update(beatF, this.hot > 0 ? 1 : 0, timing?.building ?? false);
     const beat = this.t * BPM / 60;
     const step = Math.floor(beat);
     const pulse = 1 - (beat % 1); // bright on the beat, fading until the next one

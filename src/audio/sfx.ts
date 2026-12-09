@@ -154,6 +154,13 @@ const R: Record<string, Recipe> = {
     }
   },
   drop: ({ t, v }) => {
+    // the crowd goes up: a roar and a few "woo"s
+    E.noise({ t: t + 0.05, f: 1400, q: 0.6, dur: 1.8, vol: 0.16 * v, a: 0.15, trem: [13, 0.5] });
+    for (let i = 0; i < 4; i++) {
+      const f0 = 260 + i * 70;
+      E.voice({ t: t + 0.08 + i * 0.12, dur: 0.7, vol: 0.06 * v, pan: (i - 1.5) * 0.4, verb: 0.4,
+        pitch: [[0, f0], [0.35, f0 * 1.9], [0.7, f0 * 1.6]], formants: [[320, 7, 1], [880, 8, 0.5], [2300, 10, 0.2]] });
+    }
     E.osc({ t, f: 90, f2: 28, dur: 1.2, vol: 0.9 * v });
     E.osc({ t, f: 150, f2: 45, slide: 0.12, dur: 0.3, vol: 0.6 * v });
     E.noise({ t, type: 'highpass', f: 4500, dur: 1.6, vol: 0.22 * v, verb: 0.5 });

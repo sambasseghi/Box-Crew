@@ -72,7 +72,7 @@ const GARDEN: StageDef = {
 const CLUB: StageDef = {
   id: 'club',
   name: 'Nightclub',
-  ready: false,
+  ready: true,
   colour: '#c13dff',
   grounds: [
     { x0: -13, x1: 6.5, y: 0 },     // club floor, with the dance floor in the middle

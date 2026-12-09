@@ -560,7 +560,7 @@ async function boot() {
   view = new View(canvas, assets);
   const prof = await restore();
   if (prof) S.name = prof.username;
-  if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; }
+  if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; (window as any).__music = music; }
   requestAnimationFrame(frame);
   startTicker();
   title();

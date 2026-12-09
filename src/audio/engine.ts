@@ -174,7 +174,7 @@ export class Engine {
    * pitch is a list of [seconds, Hz] points.
    */
   voice(o: { t?: number; dur: number; vol: number; pitch: [number, number][]; formants: [number, number, number][];
-    drive?: number; breath?: number; pan?: number; verb?: number; vib?: [number, number]; a?: number }) {
+    drive?: number; breath?: number; pan?: number; verb?: number; vib?: [number, number]; a?: number; dest?: AudioNode }) {
     const ctx = this.ctx; if (!ctx) return;
     const t = o.t ?? ctx.currentTime;
     const src = ctx.createOscillator(); src.type = 'sawtooth';

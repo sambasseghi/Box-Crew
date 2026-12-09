@@ -128,35 +128,46 @@ const CLUB_CHORDS = ['Am7', 'Fmaj7', 'Dm7', 'Em7'];
 const clap = (t: number, out: AudioNode, v = 1) => {
   for (let i = 0; i < 3; i++) E.noise({ t: t + i * 0.011, f: 1300, q: 0.8, dur: i === 2 ? 0.14 : 0.03, vol: 0.2 * v, dest: out, verb: i === 2 ? 0.25 : 0 });
 };
+// the lead hook: two bars, played over and over in the second half and after drops
+const CLUB_HOOK: Note[] = [[0, 76, 2], [3, 76, 1], [4, 79, 2], [6, 76, 2], [8, 74, 2], [10, 72, 2], [12, 74, 4],
+  [16, 76, 2], [19, 76, 1], [20, 81, 2], [22, 79, 2], [24, 76, 4], [28, 74, 2], [30, 72, 2]];
+// a short sung "ah", like a chopped up vocal sample
+const chop = (t: number, m: number, out: AudioNode, v = 1) => E.voice({ t, dur: 0.2, vol: 0.09 * v, a: 0.01, dest: out, verb: 0.3,
+  pitch: [[0, mtof(m)], [0.2, mtof(m) * 0.98]], formants: [[820, 8, 1], [1250, 9, 0.6], [2900, 10, 0.25]], vib: [6, 4] });
+
 const nightShift: Song = {
   bpm: 124, swing: 0, bars: 16,
   step(bar, s, t, out, intensity, sl) {
     const b = bar % 16;
     const ch = CH[CLUB_CHORDS[Math.floor(b / 2) % 4]];
     const hot = intensity > 0 || b >= 8;
-    // four on the floor
-    if (s % 4 === 0) E.osc({ t, f: 145, f2: 42, slide: 0.11, dur: 0.26, vol: 0.62, dest: out });
+    // four on the floor, with a deep sub under each kick
+    if (s % 4 === 0) { E.osc({ t, f: 150, f2: 42, slide: 0.11, dur: 0.28, vol: 0.68, dest: out }); E.osc({ t, f: 55, dur: 0.22, vol: 0.25, dest: out }); }
     if (s === 4 || s === 12) clap(t, out);
-    // open hats on the off beat, ticking sixteenths when it gets going
-    if (s % 4 === 2) E.noise({ t, type: 'highpass', f: 7000, dur: 0.11, vol: 0.07, dest: out });
-    else if (hot && s % 2 === 1) E.noise({ t, type: 'highpass', f: 9000, dur: 0.025, vol: 0.03, dest: out });
-    // pumping off beat bass
-    if (s % 4 === 2) {
+    // open hats on the off beat, ticking sixteenths and a shaker when it gets going
+    if (s % 4 === 2) E.noise({ t, type: 'highpass', f: 7000, dur: 0.12, vol: 0.08, dest: out });
+    else if (hot && s % 2 === 1) E.noise({ t, type: 'highpass', f: 9000, dur: 0.025, vol: 0.035, dest: out });
+    // rolling off beat bass that answers the kick
+    if (s % 4 === 2 || (hot && s % 4 === 3)) {
       const m = ch[0] - 12 + (s === 14 && b % 2 === 1 ? 12 : 0);
-      E.osc({ t, type: 'sawtooth', f: mtof(m), dur: sl * 1.6, vol: 0.14, lp: 900, q: 6, dest: out });
-      E.osc({ t, f: mtof(m - 12), dur: sl * 1.6, vol: 0.12, dest: out });
+      E.osc({ t, type: 'sawtooth', f: mtof(m), dur: sl * 1.4, vol: s % 4 === 3 ? 0.09 : 0.15, lp: hot ? 1300 : 850, q: 7, dest: out });
+      E.osc({ t, f: mtof(m - 12), dur: sl * 1.4, vol: 0.13, dest: out });
     }
+    // pumping pads: they swell up after each kick, like a sidechain
+    if (s % 4 === 0) for (const m of ch)
+      E.osc({ t: t + sl * 0.3, type: 'sawtooth', f: mtof(m + 12), dur: sl * 3.4, vol: 0.016, a: sl * 1.6, lp: 1800, detune: m % 2 ? 9 : -9, dest: out, pan: m % 2 ? 0.35 : -0.35 });
     // chord stabs, pushed off the beat
     if (s === 3 || s === 11 || (hot && s === 14)) for (const m of ch)
-      E.osc({ t, type: 'sawtooth', f: mtof(m + 12), dur: sl * 1.2, vol: 0.028, lp: 2200, detune: 9, dest: out, verb: 0.3 });
-    // a soft pad under each pair of bars
-    if (s === 0 && b % 2 === 0) for (const m of ch)
-      E.osc({ t, type: 'triangle', f: mtof(m + 12), dur: sl * 32, vol: 0.022, a: 0.4, hold: sl * 20, dest: out, pan: (m % 2 ? 0.3 : -0.3) });
-    // bright arpeggio in the second half and when the floor goes off
-    if (hot) {
-      const notes = [...ch.map(m => m + 24), ...ch.map(m => m + 36)];
-      E.osc({ t, type: 'square', f: mtof(notes[(s * 3) % notes.length]), dur: sl * 0.8, vol: 0.022, lp: 3000, dest: out, pan: s % 2 ? 0.4 : -0.4 });
+      E.osc({ t, type: 'sawtooth', f: mtof(m + 12), dur: sl * 1.1, vol: 0.026, lp: 2600, detune: 9, dest: out, verb: 0.3 });
+    // the lead hook, a bright detuned saw
+    if (hot) for (const [st, m, len] of CLUB_HOOK) if (st === s + (b % 2) * 16) {
+      for (const d of [-12, 0, 12]) E.osc({ t, type: 'sawtooth', f: mtof(m), dur: sl * len + 0.05, vol: 0.022, lp: 4200, detune: d, hold: sl * len * 0.6, dest: out, verb: 0.25 });
     }
+    // vocal chops on the off beats
+    if (hot && (s === 6 || s === 14) && b % 2 === 0) chop(t, ch[2] + 24, out);
+    if (!hot && s === 14 && b % 4 === 3) chop(t, ch[0] + 24, out, 0.8);
+    // a sweep into every fourth bar
+    if (b % 4 === 3 && s === 8) E.noise({ t, f: 600, f2: 6000, q: 1.2, dur: sl * 8, vol: 0.05, a: sl * 7, dest: out });
   },
 };
 
