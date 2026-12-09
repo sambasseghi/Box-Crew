@@ -221,3 +221,7 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 2px solid #e4ddd0; }
 .fbar i { display: block; height: 10px; min-width: 2px; background: var(--pc); border: 2px solid var(--ink); border-radius: 6px; }
 .fbar b { text-align: right; }
 .title-row { width: min(320px, 90vw); }
+.pwrap { position: relative; display: block; }
+.pwrap input { width: 100%; padding-right: 74px; }
+.eye { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); border: 2px solid var(--ink); border-radius: 8px; background: var(--paper); font-weight: 900; font-size: 13px; padding: 4px 10px; }
+.eye[aria-pressed=true] { background: var(--sun); }

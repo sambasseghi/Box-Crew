@@ -88,13 +88,13 @@ function account(tab: 'in' | 'new' | 'guest' = 'guest', note = '') {
     : tab === 'in' ? `
       <form id="f" class="form">
         <label class="field">Email<input id="email" type="email" autocomplete="email" required></label>
-        <label class="field">Password<input id="pw" type="password" autocomplete="current-password" required></label>
+        <label class="field">Password<span class="pwrap"><input id="pw" type="password" autocomplete="current-password" required><button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></span></label>
         <button class="btn" type="submit">Sign in</button></form>`
     : `
       <form id="f" class="form">
         <label class="field">Username<input id="user" maxlength="14" autocomplete="username" required></label>
         <label class="field">Email<input id="email" type="email" autocomplete="email" required></label>
-        <label class="field">Password<input id="pw" type="password" minlength="6" autocomplete="new-password" required></label>
+        <label class="field">Password<span class="pwrap"><input id="pw" type="password" minlength="6" autocomplete="new-password" required><button type="button" class="eye" id="eye" aria-label="Show password" aria-pressed="false">Show</button></span></label>
         <button class="btn" type="submit">Create account</button></form>`;
   h(`<div class="screen"><div class="panel narrow">
       <h2>Who's playing?</h2>${tabs}${body}
@@ -112,6 +112,16 @@ function account(tab: 'in' | 'new' | 'guest' = 'guest', note = '') {
   }
   const f = $('#f') as HTMLFormElement | null;
   if (!f) return;
+  // show or hide what you typed in the password box
+  const eyeBtn = $('#eye'), pwBox = $('#pw') as HTMLInputElement;
+  eyeBtn.onclick = () => {
+    const show = pwBox.type === 'password';
+    pwBox.type = show ? 'text' : 'password';
+    eyeBtn.textContent = show ? 'Hide' : 'Show';
+    eyeBtn.setAttribute('aria-pressed', String(show));
+    eyeBtn.setAttribute('aria-label', show ? 'Hide password' : 'Show password');
+    pwBox.focus();
+  };
   f.onsubmit = async e => {
     e.preventDefault();
     const btn = f.querySelector('button') as HTMLButtonElement;
