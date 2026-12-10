@@ -180,20 +180,34 @@ function lockerScreen(back: () => void, start?: CharId) {
   const fav = Object.entries(p.fighters || {}).sort((a, b) => b[1] - a[1])[0]?.[0] as CharId | undefined;
   let char: CharId = start ?? fav ?? 'sam';
   let saving = 0;
+  // trying on something you haven't unlocked yet: shown in the preview, never saved
+  // one try on per kind, so a locked outfit, hat, frame and title can be seen together
+  let peek: Record<string, string> = {};
   const lvOf = (c: CharId) => levelOf(currentProfile()?.xp?.[c] ?? 0).level;
   const item = (key: string, val: string, label: string, need: number, on: boolean, extra = '') => {
     const locked = lvOf(char) < need;
-    return `<button class="lk-item ${on ? 'on' : ''} ${locked ? 'locked' : ''}" data-k="${key}" data-v="${val}" ${locked ? 'disabled' : ''}>${extra}<b>${label}</b>${locked ? `<span>Lv ${need}</span>` : ''}</button>`;
+    const peeking = peek[key] === val;
+    return `<button class="lk-item ${on ? 'on' : ''} ${locked ? 'locked' : ''} ${peeking ? 'peek' : ''}" data-k="${key}" data-v="${val}" data-need="${locked ? need : 0}">${extra}<b>${label}</b>${locked ? `<span>Lv ${need}</span>` : ''}</button>`;
+  };
+  const withPeek = (c: Cosmetics): Cosmetics => {
+    const out: Cosmetics = { title: peek.title ?? c.title, fighters: { ...c.fighters } };
+    const l = { ...lookFor(c, char) };
+    if (peek.outfit !== undefined) l.outfit = Number(peek.outfit);
+    if (peek.hat !== undefined) l.hat = peek.hat;
+    if (peek.frame !== undefined) l.frame = peek.frame;
+    out.fighters[char] = l;
+    return out;
   };
   const draw = (msg = '') => {
-    const look = lookFor(cos, char);
+    const shown = withPeek(cos);
+    const look = lookFor(shown, char);
     const myTitles = new Set(unlockedTitles(currentProfile()?.xp ?? {}).map(t => t.id));
     const allTitles = [...TITLES, ...FIGHTER_TITLES[char]];
     h(`<div class="screen"><div class="panel wide locker">
         <h2>Locker</h2>
         <div class="lk-tabs">${CHAR_IDS.map(c => `<button class="lk-tab ${c === char ? 'on' : ''}" data-c="${c}" style="--pc:${CHARS[c].colour}">${face(c, 'lp-dot', lookFor(cos, c).frame)}<b>${CHARS[c].name}</b><span>Lv ${lvOf(c)}</span></button>`).join('')}</div>
         <div class="lk-body">
-          <div class="lk-preview">${showcaseSlot(char)}<div class="lk-who">${face(char, 'lp-dot big', look.frame)}<div><b>${esc(p.username)}</b>${titleTag(cos)}</div></div></div>
+          <div class="lk-preview">${showcaseSlot(char)}<div class="lk-who">${face(char, 'lp-dot big', look.frame)}<div><b>${esc(p.username)}</b>${titleTag(shown)}</div></div></div>
           <div class="lk-pick">
             <h3>Outfit</h3><div class="lk-row">${OUTFITS[char].map((o, i) => {
               const cols = Object.values(o.colours).slice(0, 2).map(c => `rgb(${c.map(v => Math.round(Math.pow(v, 1 / 2.2) * 255)).join(',')})`);
@@ -204,16 +218,23 @@ function lockerScreen(back: () => void, start?: CharId) {
             <h3>Frame</h3><div class="lk-row">${item('frame', '', 'None', 1, !look.frame, face(char, 'lp-dot small'))}${FRAMES.map(x => item('frame', x.id, x.name, x.level, look.frame === x.id, face(char, 'lp-dot small', x.id))).join('')}</div>
             <h3>Title</h3><p class="note">Titles are yours, not one fighter's. Level any fighter to unlock them.</p>
             <div class="lk-row">${[`<button class="lk-item ${!cos.title ? 'on' : ''}" data-k="title" data-v=""><b>None</b></button>`,
-              ...allTitles.map(t => { const got = myTitles.has(t.id); return `<button class="lk-item ${cos.title === t.id ? 'on' : ''} ${got ? '' : 'locked'}" data-k="title" data-v="${t.id}" ${got ? '' : 'disabled'}><b>${t.name}</b>${got ? '' : `<span>Lv ${t.level}${FIGHTER_TITLES[char].includes(t) ? ' ' + CHARS[char].name : ''}</span>`}</button>`; })].join('')}</div>
+              ...allTitles.map(t => { const got = myTitles.has(t.id); return `<button class="lk-item ${cos.title === t.id ? 'on' : ''} ${got ? '' : 'locked'} ${peek.title === t.id ? 'peek' : ''}" data-k="title" data-v="${t.id}" data-need="${got ? 0 : t.level}"><b>${t.name}</b>${got ? '' : `<span>Lv ${t.level}${FIGHTER_TITLES[char].includes(t) ? ' ' + CHARS[char].name : ''}</span>`}</button>`; })].join('')}</div>
           </div>
         </div>
         <p class="note" id="msg">${esc(msg)}</p>
         <button class="link" id="back">Back</button>
       </div></div>`);
-    mountShowcase(char, lookFor(cos, char));
-    ui.querySelectorAll<HTMLElement>('.lk-tab').forEach(b => b.onclick = () => { char = b.dataset.c as CharId; replayShowcase = true; draw(); });
+    mountShowcase(char, look);
+    ui.querySelectorAll<HTMLElement>('.lk-tab').forEach(b => b.onclick = () => { char = b.dataset.c as CharId; peek = {}; replayShowcase = true; draw(); });
+    // locked things can be tried on in the preview
+    ui.querySelectorAll<HTMLElement>('.lk-item.locked').forEach(b => b.onclick = () => {
+      const k = b.dataset.k!, v = b.dataset.v ?? '';
+      if (peek[k] === v) delete peek[k]; else peek[k] = v;
+      draw(peek[k] === v ? `Just a preview. This unlocks at Lv ${b.dataset.need}${k === 'title' ? '' : ' with ' + CHARS[char].name}.` : '');
+    });
     ui.querySelectorAll<HTMLElement>('.lk-item:not(.locked)').forEach(b => b.onclick = async () => {
       const k = b.dataset.k!, v = b.dataset.v ?? '';
+      delete peek[k];
       const before = cos;
       const next: Cosmetics = { title: cos.title, fighters: { ...cos.fighters } };
       if (k === 'title') next.title = v;

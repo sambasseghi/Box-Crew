@@ -322,7 +322,9 @@ td .ptitle { display: inline-block; margin-left: 6px; }
 .lk-item b { font-weight: 800; }
 .lk-item span { font-size: 11px; opacity: .8; }
 .lk-item.on { background: #ffe066; box-shadow: 0 3px 0 var(--ink); }
-.lk-item.locked { opacity: .45; cursor: not-allowed; background: #eee; }
+.lk-item.locked { opacity: .55; background: #eee; }
+.lk-item.locked:hover { opacity: .8; }
+.lk-item.peek { opacity: 1; background: #e6dcff; border-style: dashed; box-shadow: 0 3px 0 var(--ink); }
 .lk-item .lp-dot.small { margin: 2px 4px 2px 0; }
 .lk-swatch { width: 22px; height: 22px; border-radius: 6px; border: 2px solid var(--ink); display: inline-block; }
 @media (max-width: 820px) { .lk-body { grid-template-columns: 1fr; } .lk-preview .showcase { height: 240px; } }
