@@ -47,7 +47,7 @@ export class SnapBuffer {
 
   get latest(): Snap | null { return this.buf.length ? this.buf[this.buf.length - 1].s : null; }
 
-  sample(dt: number, localId: number): Snap | null {
+  sample(dt: number, localId: number, predicted: PSnap | null = null): Snap | null {
     const n = this.buf.length;
     if (!n) return null;
     const newest = this.buf[n - 1];
@@ -64,7 +64,8 @@ export class SnapBuffer {
     // your own fighter is drawn from the newest update, nudged forward by its speed, so it feels responsive
     const since = Math.min(0.05, (performance.now() - newest.at) / 1000);
     const own = newest.s.players.find(p => p.id === localId);
-    const ownNow = own ? { ...own, x: own.x + own.vx * since, y: own.y + (own.flags & 2048 ? 0 : own.vy * since) } : null;
+    // when your own game is running your fighter, draw that instead
+    const ownNow = predicted ?? (own ? { ...own, x: own.x + own.vx * since, y: own.y + (own.flags & 2048 ? 0 : own.vy * since) } : null);
     const out = blendPlayers(a.s, b.s, t, p => (p.id === localId ? ownNow : null));
     // match state such as the clock, health and animations comes from the newest update
     return { ...newest.s, players: out.players.map(p => {

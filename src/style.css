@@ -91,6 +91,11 @@ button.mode:hover { background: #fff3c4; }
 .match { position: absolute; inset: 0; pointer-events: none; }
 .match .panel, .match button { pointer-events: auto; }
 .esc-hint { position: absolute; top: 14px; right: 18px; font-weight: 800; font-size: 13px; color: #fff; text-shadow: 0 2px 0 var(--ink); }
+.netstat { position: absolute; top: 14px; left: 18px; font-size: 12px; font-weight: 700; color: #fff; text-shadow: 0 1px 0 var(--ink); opacity: .8; line-height: 1.5; pointer-events: none; }
+.netstat:empty { display: none; }
+.netstat b { font-weight: 800; }
+.netstat b.bad { color: #ff8a80; }
+.netstat i { font-style: normal; background: rgba(0,0,0,.35); border-radius: 4px; padding: 0 4px; margin-left: 2px; }
 .hud-top { position: absolute; top: 12px; left: 0; right: 0; display: flex; flex-direction: column; align-items: center; gap: 8px; }
 .hud-timer { font-family: var(--display); font-size: 34px; color: #fff; -webkit-text-stroke: 2px var(--ink); paint-order: stroke fill; }
 .hud-banner { font-weight: 900; background: var(--sun); border: 3px solid var(--ink); border-radius: 12px; padding: 6px 14px; display: none; }

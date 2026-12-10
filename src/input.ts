@@ -23,6 +23,8 @@ window.addEventListener('blur', () => { bits = 0; tapped = 0; });
 
 export const input = {
   get: () => (enabled ? bits | tapped : 0),
+  /** Only the keys still held down, without quick taps. */
+  held: () => (enabled ? bits : 0),
   /** Call once the game has used the current input. */
   consume() { tapped = 0; },
   enable(on: boolean) { enabled = on; if (!on) { bits = 0; tapped = 0; } },

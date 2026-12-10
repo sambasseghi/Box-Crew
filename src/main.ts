@@ -5,9 +5,10 @@ import { View } from './render/view';
 import { input } from './input';
 import { Hud } from './ui/hud';
 import { CHARS, CHAR_IDS, CharId } from './game/defs';
-import { Game, createGame, step, botInput, Settings, GameEvent } from './game/sim';
+import { Game, createGame, step, botInput, Settings, GameEvent, B } from './game/sim';
 import { snapshot, Snap } from './game/snapshot';
-import { HostNet, ClientNet, makeCode, LobbyState, ToClient, ToHost } from './net/net';
+import { HostNet, ClientNet, makeCode, LobbyState, ToClient, ToHost, InStep, NetStat, NET_VERSION, viaRelay } from './net/net';
+import { Predictor } from './net/predict';
 import { engine } from './audio/engine';
 import { music } from './audio/music';
 import { sfx } from './audio/sfx';
@@ -38,14 +39,22 @@ const S = {
   buf: new SnapBuffer(),
   pendingEvents: [] as GameEvent[],
   pendingEventsNet: [] as GameEvent[],
-  remoteInputs: {} as Record<number, number>,
-  remoteTaps: {} as Record<number, number>,
+  // host: each friend's keys waiting to be used, one step per frame, and the last step used
+  inQ: {} as Record<number, InStep[]>,
+  inTop: {} as Record<number, number>,
+  inHeld: {} as Record<number, number>,
+  ack: {} as Record<number, number>,
+  // friend: the last few steps of keys sent, and your own fighter run on your computer
+  sentSteps: [] as InStep[],
+  pred: new Predictor(),
+  // how everyone's game is running, for the readout
+  stats: {} as Record<number, NetStat>,
+  my: { ping: 0, fps: 60, relay: false } as NetStat,
+  pingAt: new Map<number, number>(),
+  pingN: 0,
   localId: 0,
   hud: null as Hud | null,
   inMatch: false,
-  lastSent: -1,
-  sendTick: 0,
-  inSeq: {} as Record<number, number>,
   outSeq: 0,
   paused: false,
   lobbyCount: 0,
@@ -307,7 +316,9 @@ async function hostRoom() {
   try { await net.open(code); } catch (e: any) { net.close(); return modes('Could not open a room. Check your internet and try again.'); }
   S.host = net; S.mode = 'host'; S.localId = 0;
   S.lobby = { code, hostId: 0, settings: defaultSettings(), players: [{ id: 0, name: S.name, char: 'sam', team: 0, ready: true, xp: allXp(), cos: myCosmetics() }] };
-  net.onHello = (id, name, xp, cos) => {
+  net.onHello = (id, name, xp, cos, v) => {
+    // everyone needs the same version of the game, or matches go wrong in odd ways
+    if ((v ?? 1) !== NET_VERSION) { net.send(id, { t: 'version', host: NET_VERSION }); return; }
     if (!S.lobby || S.lobby.players.length >= 5 || S.inMatch) { net.send(id, { t: 'full' }); return; }
     const used = new Set(S.lobby.players.map(p => p.char));
     const char = CHAR_IDS.find(c => !used.has(c)) ?? 'sam';
@@ -321,11 +332,12 @@ async function hostRoom() {
     pushLobby();
   };
   net.onMsg = (id, m: ToHost) => {
-    if (m.t === 'in') {
-      // inputs can arrive out of order on the fast channel: quick taps always count, but only the newest held keys stick
-      S.remoteTaps[id] = (S.remoteTaps[id] ?? 0) | m.i;
-      if (m.q === undefined || m.q > (S.inSeq[id] ?? -1)) { S.remoteInputs[id] = m.i; if (m.q !== undefined) S.inSeq[id] = m.q; }
+    if (m.t === 'in' && Array.isArray(m.e)) {
+      // each message repeats the last few steps: queue any we haven't had yet, in order
+      const q = (S.inQ[id] ??= []);
+      for (const e of [...m.e].sort((a, b) => a[0] - b[0])) if (e[0] > (S.inTop[id] ?? -1)) { q.push(e); S.inTop[id] = e[0]; }
     }
+    else if (m.t === 'ping') { if (m.st) S.stats[id] = m.st; net.sendQuick(id, { t: 'pong', n: m.n }); }
     else if (m.t === 'pick' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.char = m.char; pushLobby(); }
     else if (m.t === 'team' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.team = m.team; pushLobby(); }
     else if (m.t === 'xp' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) { p.xp = cleanXp(m.xp); if (m.cos) p.cos = cleanCosmetics(m.cos); } pushLobby(); }
@@ -348,12 +360,21 @@ async function joinRoom(code: string) {
   net.onMsg = (m: ToClient) => {
     if (m.t === 'welcome') S.localId = m.you;
     else if (m.t === 'lobby') { S.lobby = m.lobby; if (!S.inMatch) lobbyScreen(); }
-    else if (m.t === 'start') { setStage(m.arena); startMatchView(m.arena); }
+    else if (m.t === 'start') {
+      setStage(m.arena);
+      const me = S.lobby?.players.find(p => p.id === S.localId);
+      if (me && S.lobby) S.pred.start(S.localId, { name: me.name, char: me.char, team: me.team }, S.lobby.settings, m.arena);
+      S.sentSteps = []; S.outSeq = 0;
+      startMatchView(m.arena);
+    }
     else if (m.t === 'snap') {
       // updates can arrive out of order now; events always play, but an older update never replaces a newer one
       if (!S.snap || m.s.frame > S.snap.frame) S.snap = m.s;
       S.buf.push(m.s); S.pendingEvents.push(...m.s.events);
+      if (m.me && m.ack !== undefined && S.inMatch) S.pred.reconcile(m.s, m.me, m.ack);
     }
+    else if (m.t === 'pong') { const at = S.pingAt.get(m.n); if (at !== undefined) { S.pingAt.delete(m.n); const r = performance.now() - at; S.my.ping = S.my.ping ? S.my.ping * 0.7 + r * 0.3 : r; } }
+    else if (m.t === 'version') { net.close(); modes(m.host > NET_VERSION ? 'Your copy of the game is out of date. Refresh the page and join again.' : 'The host has an older copy of the game. Ask them to refresh the page and open a new room.'); }
     // back in the lobby: tell the room your new levels (an account's XP may take a moment to come back)
     else if (m.t === 'back') { endMatchView(); lobbyScreen(); setTimeout(() => S.client?.send({ t: 'xp', xp: allXp(), cos: myCosmetics() }), 1200); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
@@ -485,7 +506,7 @@ function hostStart() {
   const L = S.lobby!;
   const arena = pickArena(L.settings.arena ?? 'random');
   S.game = createGame(L.players.map(p => ({ id: p.id, name: p.name, char: p.char, team: p.team })), { ...L.settings, arena });
-  S.remoteInputs = {}; S.remoteTaps = {}; S.inSeq = {};
+  S.inQ = {}; S.inTop = {}; S.inHeld = {}; S.ack = {}; S.stats = {};
   S.host!.broadcast({ t: 'start', arena });
   startMatchView(arena);
 }
@@ -534,7 +555,7 @@ function startMatchView(arena: ArenaId = 'garden') {
   director.reset();
   music.play(arena === 'club' ? 'club' : arena === 'snow' ? 'snow' : arena === 'living' ? 'living' : 'match');
   sfx('start');
-  h(`<div class="match"><div class="esc-hint">Tab for menu</div></div>`);
+  h(`<div class="match"><div class="esc-hint">Tab for menu</div><div class="netstat" id="netstat"></div></div>`);
   S.hud = new Hud($('.match'), S.localId, (id, c) => face(c, 'pcard-pic', lookFor(looks.get(id), c).frame));
   input.enable(true);
 }
@@ -543,7 +564,7 @@ function endMatchView() {
   // the menus always sit over the garden
   setStage('garden'); view?.setArena('garden');
   S.inMatch = false; S.paused = false; input.enable(false);
-  S.hud?.destroy(); S.hud = null; S.snap = null; S.game = null;
+  S.hud?.destroy(); S.hud = null; S.snap = null; S.game = null; S.pred.stop();
   director.reset();
   view?.clearPlayers();
 }
@@ -643,8 +664,21 @@ window.addEventListener('keydown', unlock);
 
 // ------------------------------------------------------------ loop
 
-let last = performance.now(), simLast = performance.now(), acc = 0, hudTick = 0, sinceSnap = 0;
+let last = performance.now(), simLast = performance.now(), acc = 0, cacc = 0, hudTick = 0, sinceSnap = 0, lastPing = 0, lastRelay = 0;
 const STEP = 1 / 60;
+// movement keys are never merged into another step; jumps and attacks are, so they are never lost
+const TAPS = ~(B.LEFT | B.RIGHT);
+
+/** Host: the next step of a friend's keys. One step per frame, in order; if a few have bunched up the
+ *  oldest are folded into the next (keeping their presses), and if none has come the held keys carry on. */
+function nextKeys(id: number): number {
+  const q = S.inQ[id];
+  if (!q || !q.length) return S.inHeld[id] ?? 0;
+  while (q.length > 2) { const old = q.shift()!; q[0] = [q[0][0], q[0][1] | (old[1] & TAPS), q[0][2]]; }
+  const e = q.shift()!;
+  S.inHeld[id] = e[2]; S.ack[id] = e[0];
+  return e[1];
+}
 
 // Runs the match and sends input. Called from the draw loop and from a worker
 // timer, so the host keeps the match going for everyone even when its tab is hidden.
@@ -656,8 +690,7 @@ function simulate(now: number) {
     while (acc >= STEP) {
       acc -= STEP;
       const inputs: Record<number, number> = { [S.localId]: input.get() };
-      for (const k in S.remoteInputs) inputs[k] = S.remoteInputs[k] | (S.remoteTaps[k] ?? 0);
-      S.remoteTaps = {};
+      if (S.mode === 'host') for (const p of S.game.players) if (p.id !== S.localId) inputs[p.id] = nextKeys(p.id);
       if (S.mode === 'practice') for (const p of S.game.players) if (p.bot) inputs[p.id] = botInput(S.game, p);
       S.prevSnap = S.snap;
       step(S.game, inputs);
@@ -669,45 +702,64 @@ function simulate(now: number) {
         if (++sinceSnap >= 2) {
           sinceSnap = 0;
           const evs = S.pendingEventsNet; S.pendingEventsNet = [];
-          S.host!.broadcastFast({ t: 'snap', s: snapshot(S.game, evs) });
+          const g = S.game;
+          S.host!.broadcastSnap(snapshot(g, evs), id => ({ me: g.players.find(p => p.id === id), ack: S.ack[id] }));
         }
       }
     }
     if (!S.snap) S.snap = snapshot(S.game, []);
   } else acc = 0;
   if (S.inMatch && S.mode === 'client' && S.client) {
-    const i = input.get();
-    if (i !== S.lastSent || ++S.sendTick >= 4) sendInput();
-  }
+    // friends: 60 steps a second, each one sent with the three before it and run on your own fighter straight away
+    cacc = Math.min(cacc + dt, 0.1);
+    while (cacc >= STEP) {
+      cacc -= STEP;
+      const e: InStep = [++S.outSeq, input.get(), input.held()];
+      input.consume();
+      S.sentSteps.push(e); if (S.sentSteps.length > 4) S.sentSteps.shift();
+      S.client.sendFast({ t: 'in', e: S.sentSteps });
+      S.pred.record(e[0], e[1]);
+    }
+    if (now - lastPing > 1000) {
+      lastPing = now; S.pingAt.set(++S.pingN, now);
+      if (S.pingAt.size > 10) S.pingAt.delete(S.pingAt.keys().next().value!);
+      S.client.sendFast({ t: 'ping', n: S.pingN, st: { ping: Math.round(S.my.ping), fps: Math.round(S.my.fps), relay: S.my.relay } });
+    }
+    if (now - lastRelay > 5000) { lastRelay = now; viaRelay(S.client.fast).then(r => { S.my.relay = r; }); }
+  } else cacc = 0;
   if (!drawing) S.pendingEvents = [];
 }
 
-// Friends send their keys the moment they change, rather than waiting for the next frame to be drawn.
-function sendInput() {
-  if (!S.client || !S.inMatch || S.mode !== 'client') return;
-  const i = input.get();
-  S.client.sendFast({ t: 'in', i, q: ++S.outSeq });
-  S.lastSent = i; S.sendTick = 0; input.consume();
-}
-input.onChange(() => sendInput());
-
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;
+  if (dt > 0) S.my.fps += (1 / dt - S.my.fps) * 0.05;
   simulate(now);
   if (S.inMatch && S.snap) {
     for (const e of S.pendingEvents) if (e.k === 'ult' && S.hud) {
       const p = S.snap.players.find(q => q.id === e.who);
       if (p) S.hud.cutIn(p.eff, p.name);
     }
-    const smooth = S.mode === 'client' ? (S.buf.sample(dt, S.localId) ?? S.snap) : blendFrames(S.prevSnap, S.snap, acc / STEP);
+    const smooth = S.mode === 'client' ? (S.buf.sample(dt, S.localId, S.pred.view(S.paused ? 0 : dt)) ?? S.snap) : blendFrames(S.prevSnap, S.snap, acc / STEP);
     const snap = { ...smooth, events: S.pendingEvents };
     director.update(S.snap, S.pendingEvents, S.localId, S.paused ? 0 : dt);
     view.update(snap, S.paused ? 0 : dt, S.localId);
     S.pendingEvents = [];
     if (S.hud && ++hudTick % 3 === 0) S.hud.update(S.snap);
+    if (hudTick % 30 === 0) netReadout();
     if (S.snap.over) showResults(S.snap);
   } else view.update(null, dt, S.localId);
   requestAnimationFrame(frame);
+}
+
+// A small readout in the corner of online matches: your ping and frame rate, and on the host everyone's.
+// "Relay" means the link goes through a relay server instead of straight between the two computers.
+function netReadout() {
+  const el = document.getElementById('netstat'); if (!el) return;
+  const fmt = (st: NetStat) => `<b class="${st.ping > 120 ? 'bad' : ''}">${st.ping ? Math.round(st.ping) + 'ms' : '…'}</b> <b class="${st.fps < 45 ? 'bad' : ''}">${Math.round(st.fps)} fps</b>${st.relay ? ' <i>relay</i>' : ''}`;
+  if (S.mode === 'client') el.innerHTML = fmt(S.my);
+  else if (S.mode === 'host' && S.lobby) el.innerHTML = `<div>You <b class="${S.my.fps < 45 ? 'bad' : ''}">${Math.round(S.my.fps)} fps</b></div>` +
+    S.lobby.players.filter(p => p.id !== S.localId).map(p => `<div>${esc(p.name)} ${S.stats[p.id] ? fmt(S.stats[p.id]) : '…'}</div>`).join('');
+  else el.innerHTML = '';
 }
 
 // Worker timers keep ticking in a background tab, unlike requestAnimationFrame.
