@@ -270,3 +270,59 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 2px solid #e4ddd0; }
 .lvrow { display: grid; grid-template-columns: 36px 80px 64px 1fr auto; align-items: center; gap: 8px; }
 .lvrow .lv-bar { width: 100%; height: 10px; }
 .lvrow .lv-xp { font-size: 12px; opacity: .7; }
+
+/* profile pic frames */
+.fr { position: relative; }
+.fr-bronze { box-shadow: 0 0 0 3px #b2703a, 0 0 0 5px var(--ink); }
+.fr-silver { box-shadow: 0 0 0 3px #dfe6ee, 0 0 0 5px var(--ink), 0 0 10px rgba(255,255,255,.7); }
+.fr-gold { box-shadow: 0 0 0 3px #ffc83d, 0 0 0 5px var(--ink), 0 0 14px rgba(255,196,60,.85); }
+.fr-neon { animation: fr-neon 2.4s linear infinite; }
+@keyframes fr-neon {
+  0%, 100% { box-shadow: 0 0 0 3px #ff3bd4, 0 0 0 5px var(--ink), 0 0 16px #ff3bd4; }
+  33% { box-shadow: 0 0 0 3px #3bf0ff, 0 0 0 5px var(--ink), 0 0 16px #3bf0ff; }
+  66% { box-shadow: 0 0 0 3px #8aff3b, 0 0 0 5px var(--ink), 0 0 16px #8aff3b; }
+}
+.fr-flames { animation: fr-flames .5s ease-in-out infinite alternate; }
+@keyframes fr-flames {
+  from { box-shadow: 0 0 0 3px #ff7a1a, 0 0 0 5px var(--ink), 0 -4px 12px #ff4a1a, 0 0 18px #ffb21a; }
+  to { box-shadow: 0 0 0 3px #ffb21a, 0 0 0 5px var(--ink), 0 -7px 18px #ff2a0a, 0 0 24px #ff7a1a; }
+}
+.fr-diamond { animation: fr-diamond 3s linear infinite; }
+@keyframes fr-diamond {
+  0%, 100% { box-shadow: 0 0 0 3px #bdf3ff, 0 0 0 5px var(--ink), 0 0 18px #9ff0ff, 0 0 4px 6px rgba(255,255,255,.35); }
+  25% { box-shadow: 0 0 0 3px #ffc4f5, 0 0 0 5px var(--ink), 0 0 18px #ff9ff0, 0 0 4px 6px rgba(255,255,255,.2); }
+  50% { box-shadow: 0 0 0 3px #fff6b0, 0 0 0 5px var(--ink), 0 0 18px #fff07a, 0 0 4px 6px rgba(255,255,255,.4); }
+  75% { box-shadow: 0 0 0 3px #c9ffc4, 0 0 0 5px var(--ink), 0 0 18px #9fff9f, 0 0 4px 6px rgba(255,255,255,.2); }
+}
+.pcard-face .pcard-pic { display: block; width: 100%; height: 100%; border-radius: 50%; overflow: hidden; }
+.pcard-face .pcard-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.pcard-face:has(.pcard-pic) { padding: 0; overflow: visible; }
+
+/* titles under names */
+.ptitle { display: block; font-style: normal; font-size: 11px; font-weight: 800; letter-spacing: .3px; color: color-mix(in srgb, var(--pc, #7a5cff) 75%, #000); }
+td .ptitle { display: inline-block; margin-left: 6px; }
+
+/* the locker */
+.locker { max-width: 1060px; }
+.lk-tabs { display: flex; gap: 8px; margin-bottom: 12px; flex-wrap: wrap; }
+.lk-tab { display: flex; align-items: center; gap: 8px; padding: 6px 12px 6px 6px; border: 3px solid var(--ink); border-radius: 14px; background: #fff; cursor: pointer; font: inherit; }
+.lk-tab .lp-dot { width: 34px; height: 34px; }
+.lk-tab b { font-family: var(--display); font-weight: 400; font-size: 16px; }
+.lk-tab span { font-size: 12px; opacity: .7; }
+.lk-tab.on { background: color-mix(in srgb, var(--pc) 22%, #fff); box-shadow: 0 3px 0 var(--ink); }
+.lk-body { display: grid; grid-template-columns: 320px 1fr; gap: 16px; align-items: start; }
+.lk-preview .showcase { height: 340px; }
+.lk-who { display: flex; align-items: center; gap: 12px; margin-top: 10px; }
+.lp-dot.big { width: 64px; height: 64px; }
+.lp-dot.small { width: 30px; height: 30px; }
+.lk-who b { font-family: var(--display); font-weight: 400; font-size: 20px; }
+.lk-pick h3 { margin: 6px 0 6px; }
+.lk-row { display: flex; flex-wrap: wrap; gap: 6px; margin-bottom: 8px; }
+.lk-item { display: flex; align-items: center; gap: 6px; padding: 6px 10px; border: 2.5px solid var(--ink); border-radius: 11px; background: #fff; cursor: pointer; font: inherit; font-size: 13px; }
+.lk-item b { font-weight: 800; }
+.lk-item span { font-size: 11px; opacity: .8; }
+.lk-item.on { background: #ffe066; box-shadow: 0 3px 0 var(--ink); }
+.lk-item.locked { opacity: .45; cursor: not-allowed; background: #eee; }
+.lk-item .lp-dot.small { margin: 2px 4px 2px 0; }
+.lk-swatch { width: 22px; height: 22px; border-radius: 6px; border: 2px solid var(--ink); display: inline-block; }
+@media (max-width: 820px) { .lk-body { grid-template-columns: 1fr; } .lk-preview .showcase { height: 240px; } }

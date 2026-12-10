@@ -11,6 +11,8 @@ import { buildDodo } from './dodo';
 import { ClubFloor } from './club';
 import { SnowPark } from './snow';
 import { LivingRoom } from './living';
+import { dress, animateHat } from './dress';
+import { Cosmetics, lookFor } from '../game/cosmetics';
 import { ArenaId, danceTiming, windTiming, lightsTiming } from '../game/stage';
 import { groundAt, roofAt, onStreet, streetGround } from '../game/stage';
 
@@ -164,6 +166,14 @@ export class View {
   }
 
   // ---------------------------------------------------------------- characters
+  /** What each player is wearing. Models are made again so the new looks show. */
+  private looks = new Map<number, Cosmetics>();
+  setLooks(looks: Map<number, Cosmetics>) {
+    this.looks = looks;
+    for (const byChar of this.models.values()) for (const m of byChar.values()) { this.scene.remove(m.root); this.scene.remove(m.shadow); }
+    this.models.clear();
+  }
+
   private model(p: PSnap, c: CharId): Model {
     let byChar = this.models.get(p.id);
     if (!byChar) { byChar = new Map(); this.models.set(p.id, byChar); }
@@ -183,6 +193,8 @@ export class View {
           }
         }
       });
+      // their outfit and hat, on their own fighter only; a stolen fighter looks normal
+      if (c === p.char) dress(root, bones, c, lookFor(this.looks.get(p.id), c));
       const shadow = new THREE.Mesh(this.shadowGeo, this.shadowMat);
       shadow.renderOrder = 1;
       this.scene.add(shadow);
@@ -264,6 +276,7 @@ export class View {
       if (!cur) { cur = target.clone(); this.pos.set(p.id, cur); } else cur.copy(target);
       const show = !p.out && p.st !== 'dead';
       const m = this.model(p, p.eff);
+      animateHat(m.root, performance.now() / 1000);
       seen.add(p.id + ':' + p.eff);
       m.root.visible = show;
       m.shadow.visible = false;

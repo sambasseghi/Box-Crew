@@ -15,8 +15,9 @@ import { SoundDirector } from './audio/director';
 import { SnapBuffer, blendFrames } from './net/interp';
 import { STAGES, ArenaId, readyArenas, pickArena, setStage } from './game/stage';
 import { settingsHtml, bindSettings } from './ui/settings';
-import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile, fighterXp, allXp, addGuestXp } from './net/account';
+import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile, fighterXp, allXp, addGuestXp, myCosmetics, saveCosmetics, debugSetProfile } from './net/account';
 import { levelOf, matchXp, progress, MAX_LEVEL } from './game/levels';
+import { Cosmetics, cleanCosmetics, lookFor, titleName, OUTFITS, HATS, FRAMES, TITLES, FIGHTER_TITLES, unlockedTitles, FighterLook } from './game/cosmetics';
 
 const director = new SoundDirector();
 
@@ -171,14 +172,77 @@ function profileHtml(p: Profile): string {
     <p class="note">Playing since ${since}. Online matches count, practice doesn't.</p>`;
 }
 
+// ------------------------------------------------------------ the locker: pick what each fighter wears
+
+function lockerScreen(back: () => void, start?: CharId) {
+  const p = currentProfile(); if (!p) return back();
+  let cos = myCosmetics();
+  const fav = Object.entries(p.fighters || {}).sort((a, b) => b[1] - a[1])[0]?.[0] as CharId | undefined;
+  let char: CharId = start ?? fav ?? 'sam';
+  let saving = 0;
+  const lvOf = (c: CharId) => levelOf(currentProfile()?.xp?.[c] ?? 0).level;
+  const item = (key: string, val: string, label: string, need: number, on: boolean, extra = '') => {
+    const locked = lvOf(char) < need;
+    return `<button class="lk-item ${on ? 'on' : ''} ${locked ? 'locked' : ''}" data-k="${key}" data-v="${val}" ${locked ? 'disabled' : ''}>${extra}<b>${label}</b>${locked ? `<span>Lv ${need}</span>` : ''}</button>`;
+  };
+  const draw = (msg = '') => {
+    const look = lookFor(cos, char);
+    const myTitles = new Set(unlockedTitles(currentProfile()?.xp ?? {}).map(t => t.id));
+    const allTitles = [...TITLES, ...FIGHTER_TITLES[char]];
+    h(`<div class="screen"><div class="panel wide locker">
+        <h2>Locker</h2>
+        <div class="lk-tabs">${CHAR_IDS.map(c => `<button class="lk-tab ${c === char ? 'on' : ''}" data-c="${c}" style="--pc:${CHARS[c].colour}">${face(c, 'lp-dot', lookFor(cos, c).frame)}<b>${CHARS[c].name}</b><span>Lv ${lvOf(c)}</span></button>`).join('')}</div>
+        <div class="lk-body">
+          <div class="lk-preview">${showcaseSlot(char)}<div class="lk-who">${face(char, 'lp-dot big', look.frame)}<div><b>${esc(p.username)}</b>${titleTag(cos)}</div></div></div>
+          <div class="lk-pick">
+            <h3>Outfit</h3><div class="lk-row">${OUTFITS[char].map((o, i) => {
+              const cols = Object.values(o.colours).slice(0, 2).map(c => `rgb(${c.map(v => Math.round(Math.pow(v, 1 / 2.2) * 255)).join(',')})`);
+              const sw = `<i class="lk-swatch" style="background:${cols.length ? `linear-gradient(135deg, ${cols[0]} 50%, ${cols[1] ?? cols[0]} 50%)` : CHARS[char].colour}"></i>`;
+              return item('outfit', String(i), o.name, o.level, look.outfit === i, sw);
+            }).join('')}</div>
+            <h3>Hat</h3><div class="lk-row">${item('hat', '', 'None', 1, !look.hat)}${HATS.map(x => item('hat', x.id, x.name, x.level, look.hat === x.id)).join('')}</div>
+            <h3>Frame</h3><div class="lk-row">${item('frame', '', 'None', 1, !look.frame, face(char, 'lp-dot small'))}${FRAMES.map(x => item('frame', x.id, x.name, x.level, look.frame === x.id, face(char, 'lp-dot small', x.id))).join('')}</div>
+            <h3>Title</h3><p class="note">Titles are yours, not one fighter's. Level any fighter to unlock them.</p>
+            <div class="lk-row">${[`<button class="lk-item ${!cos.title ? 'on' : ''}" data-k="title" data-v=""><b>None</b></button>`,
+              ...allTitles.map(t => { const got = myTitles.has(t.id); return `<button class="lk-item ${cos.title === t.id ? 'on' : ''} ${got ? '' : 'locked'}" data-k="title" data-v="${t.id}" ${got ? '' : 'disabled'}><b>${t.name}</b>${got ? '' : `<span>Lv ${t.level}${FIGHTER_TITLES[char].includes(t) ? ' ' + CHARS[char].name : ''}</span>`}</button>`; })].join('')}</div>
+          </div>
+        </div>
+        <p class="note" id="msg">${esc(msg)}</p>
+        <button class="link" id="back">Back</button>
+      </div></div>`);
+    mountShowcase(char, lookFor(cos, char));
+    ui.querySelectorAll<HTMLElement>('.lk-tab').forEach(b => b.onclick = () => { char = b.dataset.c as CharId; replayShowcase = true; draw(); });
+    ui.querySelectorAll<HTMLElement>('.lk-item:not(.locked)').forEach(b => b.onclick = async () => {
+      const k = b.dataset.k!, v = b.dataset.v ?? '';
+      const before = cos;
+      const next: Cosmetics = { title: cos.title, fighters: { ...cos.fighters } };
+      if (k === 'title') next.title = v;
+      else {
+        const l = { ...lookFor(cos, char) };
+        if (k === 'outfit') l.outfit = Number(v); else if (k === 'hat') l.hat = v; else l.frame = v;
+        next.fighters[char] = l;
+      }
+      cos = next; draw('Saving…');
+      const mine = ++saving;
+      const r = await saveCosmetics(next);
+      if (mine !== saving || !$('.locker')) return;
+      if (!r.ok) cos = before;
+      draw(r.msg);
+    });
+    $('#back').onclick = back;
+  };
+  draw();
+}
+
 async function profileScreen(back: () => void, withPlay = false) {
   const draw = (p: Profile) => {
     h(`<div class="screen"><div class="panel narrow profile">
         <h2>${esc(p.username)}</h2>${profileHtml(p)}
-        ${withPlay ? '<button class="btn" id="go">Play</button>' : ''}
+        <div class="row gap">${withPlay ? '<button class="btn" id="go">Play</button>' : ''}<button class="btn ghost" id="locker">Locker</button></div>
         <div class="row between"><button class="link" id="back">Back</button><button class="link" id="out">Sign out</button></div>
       </div></div>`);
     $('#go')?.addEventListener('click', () => { S.name = p.username; modes(); });
+    $('#locker').onclick = () => lockerScreen(() => profileScreen(back, withPlay));
     $('#out').onclick = async () => { await signOut(); title(); };
     $('#back').onclick = back;
   };
@@ -200,8 +264,10 @@ function modes(err = '') {
           <button class="mode" id="practice"><b>Practice</b><span>Try your moves against a bot</span></button>
         </div>
         ${err ? `<p class="error">${esc(err)}</p>` : ''}
+        ${currentProfile() ? '<button class="btn ghost small" id="locker">Locker</button>' : '<p class="note">Make an account to unlock outfits, hats, frames and titles as your fighters level up.</p>'}
         <button class="link" id="back">Back</button>
       </div></div>`);
+  $('#locker')?.addEventListener('click', () => lockerScreen(() => modes()));
   $('#host').onclick = hostRoom;
   $('#join').onclick = () => joinRoom(($('#code') as HTMLInputElement).value.trim().toUpperCase());
   ($('#code') as HTMLInputElement).onkeydown = e => { if (e.key === 'Enter') $('#join').click(); };
@@ -219,12 +285,12 @@ async function hostRoom() {
   const code = makeCode();
   try { await net.open(code); } catch (e: any) { net.close(); return modes('Could not open a room. Check your internet and try again.'); }
   S.host = net; S.mode = 'host'; S.localId = 0;
-  S.lobby = { code, hostId: 0, settings: defaultSettings(), players: [{ id: 0, name: S.name, char: 'sam', team: 0, ready: true, xp: allXp() }] };
-  net.onHello = (id, name, xp) => {
+  S.lobby = { code, hostId: 0, settings: defaultSettings(), players: [{ id: 0, name: S.name, char: 'sam', team: 0, ready: true, xp: allXp(), cos: myCosmetics() }] };
+  net.onHello = (id, name, xp, cos) => {
     if (!S.lobby || S.lobby.players.length >= 5 || S.inMatch) { net.send(id, { t: 'full' }); return; }
     const used = new Set(S.lobby.players.map(p => p.char));
     const char = CHAR_IDS.find(c => !used.has(c)) ?? 'sam';
-    S.lobby.players.push({ id, name: name.slice(0, 14), char, team: S.lobby.players.length % 2, ready: true, xp: cleanXp(xp) });
+    S.lobby.players.push({ id, name: name.slice(0, 14), char, team: S.lobby.players.length % 2, ready: true, xp: cleanXp(xp), cos: cleanCosmetics(cos) });
     pushLobby();
   };
   net.onLeave = id => {
@@ -241,7 +307,7 @@ async function hostRoom() {
     }
     else if (m.t === 'pick' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.char = m.char; pushLobby(); }
     else if (m.t === 'team' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.team = m.team; pushLobby(); }
-    else if (m.t === 'xp' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.xp = cleanXp(m.xp); pushLobby(); }
+    else if (m.t === 'xp' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) { p.xp = cleanXp(m.xp); if (m.cos) p.cos = cleanCosmetics(m.cos); } pushLobby(); }
   };
   lobbyScreen();
 }
@@ -268,11 +334,11 @@ async function joinRoom(code: string) {
       S.buf.push(m.s); S.pendingEvents.push(...m.s.events);
     }
     // back in the lobby: tell the room your new levels (an account's XP may take a moment to come back)
-    else if (m.t === 'back') { endMatchView(); lobbyScreen(); setTimeout(() => S.client?.send({ t: 'xp', xp: allXp() }), 1200); }
+    else if (m.t === 'back') { endMatchView(); lobbyScreen(); setTimeout(() => S.client?.send({ t: 'xp', xp: allXp(), cos: myCosmetics() }), 1200); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
   };
   net.onClose = () => { if (S.mode === 'client') { endMatchView(); S.client = null; modes('The host left the room.'); } };
-  try { await net.join(code, S.name, allXp()); } catch (e: any) { net.close(); return modes('Could not find that room. Check the code and try again.'); }
+  try { await net.join(code, S.name, allXp(), myCosmetics()); } catch (e: any) { net.close(); return modes('Could not find that room. Check the code and try again.'); }
   S.client = net; S.mode = 'client';
 }
 
@@ -292,8 +358,8 @@ function lobbyScreen() {
         <div class="lobby-head">
           <div><h2>Room</h2><div class="code">${L.code}</div><p class="note">Share this code with your friends</p></div>
           <div class="players">${L.players.map(p => `
-            <div class="lp" style="--pc:${CHARS[p.char].colour}">${face(p.char, 'lp-dot')}
-              <b>${esc(p.name)}</b><span>${CHARS[p.char].name} · Lv ${levelOf(p.xp?.[p.char] ?? 0).level}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
+            <div class="lp" style="--pc:${CHARS[p.char].colour}">${face(p.char, 'lp-dot', lookOf(p.cos, p.char).frame)}
+              <b>${esc(p.name)}</b>${titleTag(p.cos)}<span>${CHARS[p.char].name} · Lv ${levelOf(p.xp?.[p.char] ?? 0).level}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
           </div>
         </div>
         <h3>Arena</h3>
@@ -340,7 +406,7 @@ const charCard = (c: CharId, on: boolean) => {
   const st = d.stats;
   const bar = (n: string, v: number) => `<div class="stat"><span>${n}</span><i style="width:${v * 10}%"></i></div>`;
   return `<button class="char ${on ? 'on' : ''}" data-char="${c}" style="--pc:${d.colour}">
-    ${face(c, 'char-face')}<b>${d.name}</b>${levelTag(c)}
+    ${face(c, 'char-face', lookFor(myCosmetics(), c).frame)}<b>${d.name}</b>${levelTag(c)}
     ${bar('Weight', st.weight)}${bar('Speed', st.speed)}${bar('Air', st.air)}${bar('Power', st.power)}${bar('Range', st.range)}</button>`;
 };
 // your level with a fighter, with a thin bar of how far through it you are
@@ -355,18 +421,24 @@ const cleanXp = (xp?: Record<string, number>) => {
   return out;
 };
 // each fighter's profile picture, drawn from their model when the game starts
-const face = (c: CharId, cls: string) => {
+const face = (c: CharId, cls: string, frame = '') => {
   const icon = showcase?.icons.get(c);
-  return `<span class="${cls}" style="--pc:${CHARS[c].colour}">${icon ? `<img src="${icon}" alt="">` : CHARS[c].name[0]}</span>`;
+  return `<span class="${cls}${frame ? ' fr fr-' + frame : ''}" style="--pc:${CHARS[c].colour}">${icon ? `<img src="${icon}" alt="">` : CHARS[c].name[0]}</span>`;
 };
+// someone's look for a fighter and their title, from what the room sent
+const lookOf = (cos: unknown, c: CharId): FighterLook => lookFor(cleanCosmetics(cos), c);
+const roomCos = (id: number): unknown => (S.mode === 'practice' ? (id === S.localId ? myCosmetics() : null) : S.lobby?.players.find(q => q.id === id)?.cos);
+const titleTag = (cos: unknown) => { const t = titleName(cleanCosmetics(cos).title); return t ? `<i class="ptitle">${esc(t)}</i>` : ''; };
 // the picked fighter doing their signature move above the character cards
 let showcase: Showcase | null = null, shownChar: CharId | null = null, replayShowcase = false;
 const showcaseSlot = (c: CharId) => `<div class="showcase" id="showcase" style="--pc:${CHARS[c].colour}"><span class="sc-name">${CHARS[c].name}</span></div>`;
-function mountShowcase(c: CharId) {
+function mountShowcase(c: CharId, look = lookFor(myCosmetics(), c)) {
   const slot = document.getElementById('showcase');
   if (!slot || !showcase) return;
   slot.prepend(showcase.canvas);
-  if (c !== shownChar || replayShowcase) { showcase.show(c, CHARS[c].colour); shownChar = c; }
+  // a new fighter or a fresh pick replays the move; a change of outfit or hat just redresses them
+  showcase.show(c, CHARS[c].colour, look, c !== shownChar || replayShowcase);
+  shownChar = c;
   replayShowcase = false;
 }
 const setting = (label: string, key: string, opts: number[], cur: number, suf = '') =>
@@ -434,12 +506,17 @@ function practicePick() {
 function startMatchView(arena: ArenaId = 'garden') {
   S.inMatch = true; S.snap = null; S.prevSnap = null; S.buf.clear(); S.pendingEvents = []; S.paused = false;
   view.clearPlayers();
+  // everyone's outfits and hats: the room's looks online, just yours in practice
+  const looks = new Map<number, Cosmetics>();
+  if (S.mode !== 'practice' && S.lobby) for (const p of S.lobby.players) looks.set(p.id, cleanCosmetics(p.cos));
+  else looks.set(S.localId, myCosmetics());
+  view.setLooks(looks);
   view.setArena(arena);
   director.reset();
   music.play(arena === 'club' ? 'club' : arena === 'snow' ? 'snow' : arena === 'living' ? 'living' : 'match');
   sfx('start');
   h(`<div class="match"><div class="esc-hint">Tab for menu</div></div>`);
-  S.hud = new Hud($('.match'), S.localId);
+  S.hud = new Hud($('.match'), S.localId, (id, c) => face(c, 'pcard-pic', lookFor(looks.get(id), c).frame));
   input.enable(true);
 }
 
@@ -465,14 +542,14 @@ function showResults(snap: Snap) {
     levelled = b.level > a.level;
     const parts = [`+60 played`, won ? '+40 win' : '', me.kos ? `+${Math.min(5, me.kos) * 10} KOs` : ''].filter(Boolean).join(' · ');
     xpBox = `<div class="xpbox" style="--pc:${CHARS[me.char].colour}">
-      ${face(me.char, 'lp-dot')}
+      ${face(me.char, 'lp-dot', lookFor(myCosmetics(), me.char).frame)}
       <div class="xp-main"><div class="xp-top"><b>${CHARS[me.char].name}</b><span class="xp-lv">Lv ${b.level}${b.max ? ' MAX' : ''}</span>
         ${levelled ? `<span class="xp-up">Level up!</span>` : ''}<span class="xp-gain">+${gain} XP</span></div>
         <i class="xp-bar"><i id="xpfill" style="width:${levelled ? 0 : Math.round(progress(a) * 100)}%" data-to="${Math.round(progress(b) * 100)}"></i></i>
         <div class="xp-note">${parts}${b.max ? '' : ` · ${b.need - b.into} XP to Lv ${Math.min(MAX_LEVEL, b.level + 1)}`}</div></div></div>`;
   }
   const rows = [...snap.players].sort((a, b) => b.lives - a.lives || b.kos - a.kos)
-    .map(p => `<tr><td>${face(p.char, 'lp-dot')} ${esc(p.name)}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
+    .map(p => `<tr><td>${face(p.char, 'lp-dot', lookOf(roomCos(p.id), p.char).frame)} ${esc(p.name)}${titleTag(roomCos(p.id))}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
   const el = document.createElement('div');
   el.className = 'results';
   el.innerHTML = `<div class="panel narrow"><h2>${esc(snap.winner)} wins!</h2>
@@ -484,7 +561,7 @@ function showResults(snap: Snap) {
   const fill = el.querySelector<HTMLElement>('#xpfill');
   if (fill) setTimeout(() => { fill.style.width = fill.dataset.to + '%'; if (levelled) sfx('levelUp'); }, 450);
   const again = el.querySelector('#again') as HTMLElement | null;
-  if (again) again.onclick = () => { if (S.lobby) S.lobby.players[0].xp = allXp(); S.host!.broadcast({ t: 'back' }); endMatchView(); lobbyScreen(); pushLobby(); };
+  if (again) again.onclick = () => { if (S.lobby) { S.lobby.players[0].xp = allXp(); S.lobby.players[0].cos = myCosmetics(); } S.host!.broadcast({ t: 'back' }); endMatchView(); lobbyScreen(); pushLobby(); };
 }
 
 // Tab (or Esc) opens the match menu. Practice pauses; online matches keep going for everyone else.
@@ -636,7 +713,7 @@ async function boot() {
   showcase = new Showcase(assets);
   const prof = await restore();
   if (prof) S.name = prof.username;
-  if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; (window as any).__music = music; }
+  if ((window as any).__bc) { Object.assign(window as any, { __view: view, __audio: engine, __music: music, __fakeProfile: (p: Profile) => { debugSetProfile(p); S.name = p.username; }, __locker: (c?: CharId) => lockerScreen(title, c), __modes: () => modes() }); }
   requestAnimationFrame(frame);
   startTicker();
   title();

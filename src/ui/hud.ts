@@ -12,7 +12,7 @@ export class Hud {
   private ult!: HTMLElement; private pct!: HTMLElement; private sCd!: HTMLElement; private dCd!: HTMLElement; private tags!: HTMLElement;
   private wasReady = false;
 
-  constructor(parent: HTMLElement, private localId: number) {
+  constructor(parent: HTMLElement, private localId: number, private faceHtml?: (id: number, c: CharId) => string) {
     this.el = document.createElement('div');
     this.el.className = 'hud';
     this.el.innerHTML = `
@@ -69,7 +69,9 @@ export class Hud {
       c.style.setProperty('--pc', def.colour);
       c.classList.toggle('out', p.out);
       c.classList.toggle('me', p.id === this.localId);
-      (c.querySelector('.pcard-face') as HTMLElement).textContent = def.name[0];
+      // their profile picture and frame, redrawn only when the fighter they look like changes
+      const faceEl = c.querySelector('.pcard-face') as HTMLElement;
+      if (faceEl.dataset.eff !== p.eff) { faceEl.dataset.eff = p.eff; if (this.faceHtml) faceEl.innerHTML = this.faceHtml(p.id, p.eff); else faceEl.textContent = def.name[0]; }
       const name = p.name + (snap.teams ? ` · T${p.team + 1}` : '');
       const nameEl = c.querySelector('.pcard-name') as HTMLElement;
       if (nameEl.textContent !== name) nameEl.textContent = name;

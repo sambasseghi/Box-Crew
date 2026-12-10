@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { CharId, CHAR_IDS } from '../game/defs';
 import { Assets, cloneChar } from './assets';
+import { dress, animateHat } from './dress';
+import { FighterLook, NO_LOOK } from '../game/cosmetics';
 
 // The fighter showcase on the character select screens: the picked fighter stands on a little
 // spotlit stage and does their signature move, then goes back to their idle, and repeats it now and then.
@@ -15,10 +17,10 @@ const MOVES: Record<CharId, string[]> = {
 };
 const IDLE: Record<CharId, string> = { sam: 'Sam_Idle', ben: 'Ben_Idle', dixon: 'Dixon_Idle', praneel: 'Praneel_Idle', devan: 'Devan_Idle' };
 
-interface Shown { c: CharId; root: THREE.Object3D; mixer: THREE.AnimationMixer; clips: Map<string, THREE.AnimationClip>; bones: Map<string, THREE.Bone>; queue: string[]; current: string; wait: number }
+interface Shown { look: string; c: CharId; root: THREE.Object3D; mixer: THREE.AnimationMixer; clips: Map<string, THREE.AnimationClip>; bones: Map<string, THREE.Bone>; queue: string[]; current: string; wait: number }
 
 /** Hide the prop bones that only show during certain moves, the same way the match does. */
-function dress(c: CharId, bones: Map<string, THREE.Bone>, anim: string) {
+function dress2(c: CharId, bones: Map<string, THREE.Bone>, anim: string) {
   const s = (n: string, v: number) => { const b = bones.get(THREE.PropertyBinding.sanitizeNodeName(n)); if (b) b.scale.setScalar(v); };
   if (c === 'sam') {
     s('face_angry', 0.0001); s('face_normal', 1); s('steam', 0.0001); s('rageprops', 0.0001); s('ctrlheld', 0.0001); s('swimfx', 0.0001);
@@ -60,14 +62,15 @@ export class Showcase {
     requestAnimationFrame(loop);
   }
 
-  private build(c: CharId): Shown {
+  private build(c: CharId, look: FighterLook = NO_LOOK): Shown {
     const t = this.assets.chars[c];
     const root = cloneChar(t);
     const bones = new Map<string, THREE.Bone>();
     root.traverse((n: any) => { if (n.isBone) bones.set(n.name, n); });
+    dress(root, bones, c, look);
     // fighters face right in the game; turn them a little toward the camera
     root.rotation.y = -0.55;
-    return { c, root, mixer: new THREE.AnimationMixer(root), clips: t.clips, bones, queue: [], current: '', wait: 0 };
+    return { look: JSON.stringify(look), c, root, mixer: new THREE.AnimationMixer(root), clips: t.clips, bones, queue: [], current: '', wait: 0 };
   }
 
   private playClip(s: Shown, name: string, loop: boolean) {
@@ -79,15 +82,16 @@ export class Showcase {
     a.play(); s.current = name;
   }
 
-  /** Show a fighter. Picking the same one again replays their move. */
-  show(c: CharId, colour: string) {
-    if (!this.shown || this.shown.c !== c) {
+  /** Show a fighter in a look. Picking the same one again replays their move. */
+  show(c: CharId, colour: string, look: FighterLook = NO_LOOK, replay = true) {
+    if (!this.shown || this.shown.c !== c || this.shown.look !== JSON.stringify(look)) {
       if (this.shown) this.scene.remove(this.shown.root);
-      this.shown = this.build(c);
+      this.shown = this.build(c, look);
       this.scene.add(this.shown.root);
       this.playClip(this.shown, IDLE[c], true);
     }
     (this.glow.material as THREE.MeshBasicMaterial).color.set(colour);
+    if (!replay) return;
     this.shown.queue = [...MOVES[c]];
     this.shown.wait = 0.25;
   }
@@ -110,9 +114,11 @@ export class Showcase {
         else { this.playClip(s, IDLE[s.c], true); s.wait = 6; s.queue = [...MOVES[s.c]]; }
       }
       s.mixer.update(dt);
-      dress(s.c, s.bones, s.current);
+      dress2(s.c, s.bones, s.current);
+      animateHat(s.root, now / 1000);
     }
-    this.camera.position.set(0, 1.25, 5.4); this.camera.lookAt(0, 0.85, 0);
+    // framed with room above the head for hats
+    this.camera.position.set(0, 1.45, 6.1); this.camera.lookAt(0, 1.05, 0);
     this.renderer.render(this.scene, this.camera);
   }
 
@@ -128,7 +134,7 @@ export class Showcase {
       this.scene.add(s.root);
       const idle = s.clips.get(IDLE[c]);
       if (idle) { const a = s.mixer.clipAction(idle); a.play(); s.mixer.update(0.2); }
-      dress(c, s.bones, '');
+      dress2(c, s.bones, '');
       s.root.updateMatrixWorld(true);
       // frame the top of the fighter: their big head and a bit of shoulder, whatever their height
       const box = new THREE.Box3().setFromObject(s.root, true);

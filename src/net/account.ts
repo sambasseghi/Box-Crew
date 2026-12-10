@@ -1,4 +1,5 @@
 import { createClient, SupabaseClient } from '@supabase/supabase-js';
+import { Cosmetics, cleanCosmetics, emptyCosmetics } from '../game/cosmetics';
 
 // Optional accounts. Guests can do everything; an account keeps your name and your stats.
 // The URL and publishable key are public by design; the database rules decide what anyone can do.
@@ -7,7 +8,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://xgiufcislrozarkaszdm.supabase.co';
 const KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) ?? 'sb_publishable_qcEcvkzvlz-QW4ern5nW9A_DQEJ5dzp';
 
-export interface Profile { id: string; username: string; matches: number; wins: number; kos: number; fighters: Record<string, number>; xp: Record<string, number>; created_at: string }
+export interface Profile { id: string; username: string; matches: number; wins: number; kos: number; fighters: Record<string, number>; xp: Record<string, number>; cosmetics: Cosmetics; created_at: string }
 
 let client: SupabaseClient | null = null;
 export const accountsEnabled = () => !!(URL && KEY);
@@ -31,7 +32,7 @@ const friendly = (msg: string) => {
 async function loadProfile(): Promise<Profile | null> {
   const { data: { user } } = await sb().auth.getUser();
   if (!user) { profile = null; return null; }
-  const { data } = await sb().from('bc_profiles').select('id, username, matches, wins, kos, fighters, xp, created_at').eq('id', user.id).maybeSingle();
+  const { data } = await sb().from('bc_profiles').select('id, username, matches, wins, kos, fighters, xp, cosmetics, created_at').eq('id', user.id).maybeSingle();
   profile = (data as Profile) ?? null;
   return profile;
 }
@@ -91,6 +92,23 @@ export function addGuestXp(char: string, gain: number) {
   const x = guestXp(); x[char] = (x[char] ?? 0) + gain;
   try { localStorage.setItem(GUEST_XP, JSON.stringify(x)); } catch { /* storage full or blocked */ }
 }
+
+// ---- cosmetics: accounts only. Guests wear the normal look.
+/** What you're wearing. */
+export function myCosmetics(): Cosmetics { return profile ? cleanCosmetics(profile.cosmetics) : emptyCosmetics(); }
+/** Save what you're wearing. The database checks your fighters have unlocked it. */
+export async function saveCosmetics(c: Cosmetics): Promise<{ ok: boolean; msg: string }> {
+  if (!profile) return { ok: false, msg: 'Make an account to unlock cosmetics.' };
+  // the debug test profile saves only in this page
+  if (profile.id.startsWith('debug-')) { profile = { ...profile, cosmetics: cleanCosmetics(c) }; return { ok: true, msg: 'Saved' }; }
+  const { data, error } = await sb().rpc('bc_set_cosmetics', { p: c });
+  if (error) return { ok: false, msg: /locked/.test(error.message) ? 'That one is still locked.' : 'Could not save that. Try again.' };
+  if (data) profile = { ...profile, ...(data as Partial<Profile>) };
+  return { ok: true, msg: 'Saved' };
+}
+
+/** For testing with ?debug only: pretend to be signed in as a made up profile. */
+export function debugSetProfile(p: Profile) { if (p.id.startsWith('debug-')) profile = p; }
 
 /** Fetch the latest numbers, for the profile page. */
 export async function refreshProfile(): Promise<Profile | null> {
