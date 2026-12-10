@@ -1,5 +1,6 @@
 import './style.css';
 import { loadAssets } from './render/assets';
+import { Showcase } from './render/showcase';
 import { View } from './render/view';
 import { input } from './input';
 import { Hud } from './ui/hud';
@@ -272,13 +273,14 @@ function lobbyScreen() {
         <div class="lobby-head">
           <div><h2>Room</h2><div class="code">${L.code}</div><p class="note">Share this code with your friends</p></div>
           <div class="players">${L.players.map(p => `
-            <div class="lp" style="--pc:${CHARS[p.char].colour}"><span class="lp-dot">${CHARS[p.char].name[0]}</span>
+            <div class="lp" style="--pc:${CHARS[p.char].colour}">${face(p.char, 'lp-dot')}
               <b>${esc(p.name)}</b><span>${CHARS[p.char].name}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
           </div>
         </div>
         <h3>Arena</h3>
         <div class="arenas ${isHost ? '' : 'readonly'}">${arenaCards(s.arena ?? 'random', 'set')}</div>
         <h3>Pick your fighter</h3>
+        ${me ? showcaseSlot(me.char) : ''}
         <div class="chars">${CHAR_IDS.map(c => charCard(c, me?.char === c)).join('')}</div>
         ${s.teams ? `<div class="row gap teams"><button class="btn small ${me?.team === 0 ? '' : 'ghost'}" data-team="0">Team 1</button><button class="btn small ${me?.team === 1 ? '' : 'ghost'}" data-team="1">Team 2</button></div>` : ''}
         <div class="settings ${isHost ? '' : 'readonly'}">
@@ -292,7 +294,8 @@ function lobbyScreen() {
           ${isHost ? `<button class="btn" id="start" ${L.players.length < 2 ? 'disabled' : ''}>${L.players.length < 2 ? 'Waiting for players' : 'Start match'}</button>` : `<span class="note">Waiting for the host to start</span>`}
         </div>
       </div></div>`);
-  ui.querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => pick(b.dataset.char as CharId));
+  if (me) mountShowcase(me.char);
+  ui.querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { replayShowcase = true; pick(b.dataset.char as CharId); });
   ui.querySelectorAll<HTMLElement>('[data-team]').forEach(b => b.onclick = () => setTeam(Number(b.dataset.team)));
   if (isHost) {
     ui.querySelectorAll<HTMLElement>('[data-set]').forEach(b => b.onclick = () => {
@@ -318,9 +321,24 @@ const charCard = (c: CharId, on: boolean) => {
   const st = d.stats;
   const bar = (n: string, v: number) => `<div class="stat"><span>${n}</span><i style="width:${v * 10}%"></i></div>`;
   return `<button class="char ${on ? 'on' : ''}" data-char="${c}" style="--pc:${d.colour}">
-    <div class="char-face">${d.name[0]}</div><b>${d.name}</b>
+    ${face(c, 'char-face')}<b>${d.name}</b>
     ${bar('Weight', st.weight)}${bar('Speed', st.speed)}${bar('Air', st.air)}${bar('Power', st.power)}${bar('Range', st.range)}</button>`;
 };
+// each fighter's profile picture, drawn from their model when the game starts
+const face = (c: CharId, cls: string) => {
+  const icon = showcase?.icons.get(c);
+  return `<span class="${cls}" style="--pc:${CHARS[c].colour}">${icon ? `<img src="${icon}" alt="">` : CHARS[c].name[0]}</span>`;
+};
+// the picked fighter doing their signature move above the character cards
+let showcase: Showcase | null = null, shownChar: CharId | null = null, replayShowcase = false;
+const showcaseSlot = (c: CharId) => `<div class="showcase" id="showcase" style="--pc:${CHARS[c].colour}"><span class="sc-name">${CHARS[c].name}</span></div>`;
+function mountShowcase(c: CharId) {
+  const slot = document.getElementById('showcase');
+  if (!slot || !showcase) return;
+  slot.prepend(showcase.canvas);
+  if (c !== shownChar || replayShowcase) { showcase.show(c, CHARS[c].colour); shownChar = c; }
+  replayShowcase = false;
+}
 const setting = (label: string, key: string, opts: number[], cur: number, suf = '') =>
   `<div class="set"><span>${label}</span><div class="seg">${opts.map(o => `<button class="${o === cur ? 'on' : ''}" data-set="${key}" data-val="${o}">${o}${suf}</button>`).join('')}</div></div>`;
 const toggle = (label: string, key: string, on: boolean) =>
@@ -355,6 +373,7 @@ function practicePick() {
   let mine: CharId = 'sam', bot: CharId = 'devan', arenaChoice = 'random';
   const draw = () => h(`<div class="screen"><div class="panel wide">
       <h2>Practice</h2><h3>Your fighter</h3>
+      ${showcaseSlot(mine)}
       <div class="chars" id="mine">${CHAR_IDS.map(c => charCard(c, c === mine)).join('')}</div>
       <h3>Bot fighter</h3>
       <div class="chars small" id="bot">${CHAR_IDS.map(c => charCard(c, c === bot)).join('')}</div>
@@ -362,7 +381,8 @@ function practicePick() {
       <div class="row between"><button class="link" id="back">Back</button><button class="btn" id="go">Start practice</button></div>
     </div></div>`);
   const bind = () => {
-    $('#mine').querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { mine = b.dataset.char as CharId; draw(); bind(); });
+    mountShowcase(mine);
+    $('#mine').querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { mine = b.dataset.char as CharId; replayShowcase = true; draw(); bind(); });
     $('#bot').querySelectorAll<HTMLElement>('[data-char]').forEach(b => b.onclick = () => { bot = b.dataset.char as CharId; draw(); bind(); });
     $('#arenas').querySelectorAll<HTMLElement>('[data-arena]').forEach(b => b.onclick = () => { arenaChoice = b.dataset.arena!; draw(); bind(); });
     $('#back').onclick = () => modes();
@@ -410,7 +430,7 @@ function showResults(snap: Snap) {
     recordMatch(won, me.kos, me.char);
   }
   const rows = [...snap.players].sort((a, b) => b.lives - a.lives || b.kos - a.kos)
-    .map(p => `<tr><td><span class="lp-dot" style="--pc:${CHARS[p.char].colour}">${CHARS[p.char].name[0]}</span> ${esc(p.name)}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
+    .map(p => `<tr><td>${face(p.char, 'lp-dot')} ${esc(p.name)}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
   const el = document.createElement('div');
   el.className = 'results';
   el.innerHTML = `<div class="panel narrow"><h2>${esc(snap.winner)} wins!</h2>
@@ -558,6 +578,7 @@ async function boot() {
   h(`<div class="screen title"><h1 class="logo">BOX<br>CREW</h1><div class="loading"><i id="bar"></i></div><p class="tag">Loading the garden…</p></div>`);
   const assets = await loadAssets(f => { const b = document.getElementById('bar'); if (b) b.style.width = Math.round(f * 100) + '%'; });
   view = new View(canvas, assets);
+  showcase = new Showcase(assets);
   const prof = await restore();
   if (prof) S.name = prof.username;
   if ((window as any).__bc) { (window as any).__view = view; (window as any).__audio = engine; (window as any).__music = music; }

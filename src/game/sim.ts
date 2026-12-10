@@ -385,7 +385,8 @@ function ultTick(g: Game, p: Player) {
     if (t === 55) {
       for (const v of g.players) if (canHit(g, p, v) && Math.abs(v.x - p.x) < 3.5 && Math.abs(v.y - p.y) < 2.5)
         applyHit(g, p, v, { dmg: 18, base: 9, growth: 0.7, angle: 70, stun: 20 }, Math.sign(v.x - p.x) || 1);
-      g.mode3d = MODE3D_FRAMES;
+      // a slam while the arena is already 3D flattens it back to 2D
+      g.mode3d = g.mode3d > 0 ? 0 : MODE3D_FRAMES;
       // the slam that turns the arena 3D also throws anyone nearby off their feet
       STAGE.npcs.forEach((s, i) => {
         const n = g.npcs[i];

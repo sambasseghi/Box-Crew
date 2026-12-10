@@ -235,3 +235,14 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 2px solid #e4ddd0; }
 .panel.wide h3 { margin: 12px 0 8px; }
 .chars.small .char { padding: 6px 10px; flex-direction: row; justify-content: center; gap: 8px; align-items: center; }
 .chars.small .char-face { margin-bottom: 0; }
+
+/* fighter showcase and profile pictures */
+.showcase { position: relative; height: 230px; margin-bottom: 12px; border: 3px solid var(--ink); border-radius: 18px; overflow: hidden;
+  background: radial-gradient(ellipse at 50% 80%, color-mix(in srgb, var(--pc) 55%, #2a1f4a) 0%, #1c1535 55%, #120d22 100%); box-shadow: 0 4px 0 var(--ink); }
+.showcase-canvas { width: 100%; height: 100%; display: block; }
+.sc-name { position: absolute; left: 18px; top: 10px; font-family: var(--display); font-size: 34px; color: #fff; -webkit-text-stroke: 1.5px var(--ink); pointer-events: none; }
+.char-face { overflow: hidden; background: radial-gradient(circle at 50% 30%, color-mix(in srgb, var(--pc) 45%, #fff) 0%, var(--pc) 62%, color-mix(in srgb, var(--pc) 70%, #000) 100%); }
+.char-face img, .lp-dot img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.lp-dot:has(img) { overflow: hidden; padding: 0; }
+.chars.small ~ .showcase, #practice-small .showcase { height: 190px; }
+@media (max-height: 820px) { .showcase { height: 180px; } }
