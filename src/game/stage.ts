@@ -5,7 +5,8 @@
 export interface Ground { x0: number; x1: number; y: number }
 export interface Platform { x0: number; x1: number; y: number; d0: number; d1: number; only3d?: boolean }
 export interface Wall3D { x0: number; x1: number; d0: number; d1: number; top?: number }
-export interface Roof { x0: number; x1: number; d0: number; d1: number; ridgeX: number; top: number; slope: number }
+/** A sloped surface, solid in 3D only. A house roof slopes away from a ridge in x; a ramp (along 'd') rises towards ridgeX in depth. */
+export interface Roof { x0: number; x1: number; d0: number; d1: number; ridgeX: number; top: number; slope: number; along?: 'd' }
 export interface Trampoline { x: number; d: number; r: number; top: number }
 /** A dance floor that throws everyone standing on it into the air when the beat drops. */
 export interface DanceFloor { x0: number; x1: number; d0: number; d1: number; period: number; warn: number; first: number; launchV: number }
@@ -189,7 +190,7 @@ const LIVING: StageDef = {
     { x0: -12.0, x1: -7.0, y: 0.95, d0: -0.62, d1: 1.4 },    // sofa seat
     { x0: -12.4, x1: -11.98, y: 1.25, d0: -0.6, d1: 2.05 },  // sofa arms
     { x0: -7.02, x1: -6.6, y: 1.25, d0: -0.6, d1: 2.05 },
-    { x0: -12.4, x1: -6.6, y: 1.8, d0: -0.1, d1: 2.2 },      // top of the sofa back
+    { x0: -12.4, x1: -6.6, y: 1.8, d0: 1.0, d1: 2.2 },       // top of the sofa back
     { x0: -13, x1: -9.4, y: 4.4, d0: -0.45, d1: 2.9 },       // the landing at the top of the stairs
     { x0: 5.2, x1: 9.8, y: 0.75, d0: -0.05, d1: 1.15 },      // TV cabinet
     { x0: 5.6, x1: 9.4, y: 3.05, d0: -0.05, d1: 0.62 },      // top of the TV
@@ -199,17 +200,20 @@ const LIVING: StageDef = {
     { x0: -1.2, x1: 2.0, y: 6.58, d0: -1.3, d1: 1.9 },       // the hanging lampshade
   ],
   walls3d: [
-    { x0: -12.4, x1: -6.6, d0: -0.55, d1: 2.0, top: 0.92 },  // sofa
-    { x0: -12.4, x1: -6.6, d0: 1.4, d1: 2.2, top: 1.78 },    // sofa back
-    { x0: -13, x1: -11.6, d0: 2.9, d1: 8.5, top: 4.4 },      // the stairs
+    { x0: -11.98, x1: -7.02, d0: -0.62, d1: 1.4, top: 0.93 }, // sofa seat cushions
+    { x0: -12.4, x1: -11.98, d0: -0.6, d1: 2.05, top: 1.23 }, // sofa arms
+    { x0: -7.02, x1: -6.6, d0: -0.6, d1: 2.05, top: 1.23 },
+    { x0: -12.4, x1: -6.6, d0: 1.0, d1: 2.2, top: 1.78 },    // sofa back and its cushions
+    { x0: -13, x1: -10.4, d0: 2.9, d1: 8.5 },                // the stairs: their top follows the slope below
     { x0: -6.15, x1: -5.75, d0: 1.4, d1: 1.8, top: 3.6 },    // floor lamp
-    { x0: -3.8, x1: 3.8, d0: 2.35, d1: 2.45, top: 2.05 },    // back of the blanket fort
+    { x0: -3.8, x1: 3.8, d0: 2.35, d1: 2.45, top: 2.75 },    // back of the blanket fort
     { x0: 5.2, x1: 9.8, d0: 0.0, d1: 1.15, top: 0.72 },      // TV cabinet
     { x0: 5.6, x1: 9.4, d0: 0.4, d1: 0.62, top: 3.0 },       // TV
     { x0: 10.4, x1: 13, d0: 0.45, d1: 1.05, top: 4.95 },     // books at the back of the bookcase
   ],
-  roofs: [],
-  trampolines: [{ x: 0, d: 1.05, r: 3.0, top: 1.86 }],      // the sheet over the fort
+  // the stairs as a slope in 3D: up from the back wall to the landing
+  roofs: [{ x0: -13, x1: -10.4, d0: 2.9, d1: 8.5, ridgeX: 2.9, top: 4.4, slope: 0.74, along: 'd' }],
+  trampolines: [{ x: 0, d: 1.05, r: 3.0, top: 2.56 }],      // the sheet over the fort
   npcs: [],
   lights: { period: 28 * FPS, warn: Math.round(1.5 * FPS), dur: 7 * FPS, first: 22 * FPS },
   depth: { front: -3, back: 8.5 },
@@ -242,7 +246,7 @@ export function groundAt(x: number): number | null {
 
 /** Height of a roof at a point, or null if the point is not over one. */
 export function roofAt(x: number, d: number): number | null {
-  for (const r of STAGE.roofs) if (x >= r.x0 && x <= r.x1 && d >= r.d0 && d <= r.d1) return r.top - r.slope * Math.abs(x - r.ridgeX);
+  for (const r of STAGE.roofs) if (x >= r.x0 && x <= r.x1 && d >= r.d0 && d <= r.d1) return r.top - r.slope * Math.abs((r.along === 'd' ? d : x) - r.ridgeX);
   return null;
 }
 

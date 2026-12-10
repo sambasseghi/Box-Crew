@@ -53,13 +53,13 @@ export class LivingRoom {
     // the TV, the lava lamp, the light from the hall and the torch in the fort
     add(7.5, 2.0, 0.2, 5.5, 0x4a8cff, 0.32, 0.8);
     add(12.45, 2.2, 0.5, 1.2, 0xff4a9a, 0.6, 0.5);
-    add(5.95, 1.6, 8.4, 3.6, 0xffc070, 0.35);
+    add(6.0, 0.05, 8.5, 1.5, 0xffc070, 0.35);  // hall light under the shut door
     add(3.0, 0.15, 1.1, 1.4, 0xfff0b0, 0.55);
     // fairy lights along the front of the fort and along the curtain pole
     const cols = [0xffb24a, 0xff5a9a, 0x5a9aff];
     for (let i = 0; i < 18; i++) {
       const t = (i + 0.5) / 18, x = -3.6 + 7.2 * t;
-      const y = 2.02 - Math.sin(t * Math.PI) * 0.22 - 0.25 - Math.sin(((t * 6) % 1) * Math.PI) * 0.08;
+      const y = 2.72 - Math.sin(t * Math.PI) * 0.22 - 0.25 - Math.sin(((t * 6) % 1) * Math.PI) * 0.08;
       add(x, y, -0.36, 0.42, cols[i % 3], 0.55, 1.5 + Math.random() * 2);
     }
     for (let i = 0; i < 25; i++) {
