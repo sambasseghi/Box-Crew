@@ -43,6 +43,8 @@ const S = {
   inMatch: false,
   lastSent: -1,
   sendTick: 0,
+  inSeq: {} as Record<number, number>,
+  outSeq: 0,
   paused: false,
   lobbyCount: 0,
 };
@@ -225,7 +227,11 @@ async function hostRoom() {
     pushLobby();
   };
   net.onMsg = (id, m: ToHost) => {
-    if (m.t === 'in') { S.remoteInputs[id] = m.i; S.remoteTaps[id] = (S.remoteTaps[id] ?? 0) | m.i; }
+    if (m.t === 'in') {
+      // inputs can arrive out of order on the fast channel: quick taps always count, but only the newest held keys stick
+      S.remoteTaps[id] = (S.remoteTaps[id] ?? 0) | m.i;
+      if (m.q === undefined || m.q > (S.inSeq[id] ?? -1)) { S.remoteInputs[id] = m.i; if (m.q !== undefined) S.inSeq[id] = m.q; }
+    }
     else if (m.t === 'pick' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.char = m.char; pushLobby(); }
     else if (m.t === 'team' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.team = m.team; pushLobby(); }
   };
@@ -248,7 +254,11 @@ async function joinRoom(code: string) {
     if (m.t === 'welcome') S.localId = m.you;
     else if (m.t === 'lobby') { S.lobby = m.lobby; if (!S.inMatch) lobbyScreen(); }
     else if (m.t === 'start') { setStage(m.arena); startMatchView(m.arena); }
-    else if (m.t === 'snap') { S.snap = m.s; S.buf.push(m.s); S.pendingEvents.push(...m.s.events); }
+    else if (m.t === 'snap') {
+      // updates can arrive out of order now; events always play, but an older update never replaces a newer one
+      if (!S.snap || m.s.frame > S.snap.frame) S.snap = m.s;
+      S.buf.push(m.s); S.pendingEvents.push(...m.s.events);
+    }
     else if (m.t === 'back') { endMatchView(); lobbyScreen(); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
   };
@@ -362,7 +372,7 @@ function hostStart() {
   const L = S.lobby!;
   const arena = pickArena(L.settings.arena ?? 'random');
   S.game = createGame(L.players.map(p => ({ id: p.id, name: p.name, char: p.char, team: p.team })), { ...L.settings, arena });
-  S.remoteInputs = {}; S.remoteTaps = {};
+  S.remoteInputs = {}; S.remoteTaps = {}; S.inSeq = {};
   S.host!.broadcast({ t: 'start', arena });
   startMatchView(arena);
 }
@@ -527,7 +537,7 @@ function simulate(now: number) {
         if (++sinceSnap >= 2) {
           sinceSnap = 0;
           const evs = S.pendingEventsNet; S.pendingEventsNet = [];
-          S.host!.broadcast({ t: 'snap', s: snapshot(S.game, evs) });
+          S.host!.broadcastFast({ t: 'snap', s: snapshot(S.game, evs) });
         }
       }
     }
@@ -535,10 +545,19 @@ function simulate(now: number) {
   } else acc = 0;
   if (S.inMatch && S.mode === 'client' && S.client) {
     const i = input.get();
-    if (i !== S.lastSent || ++S.sendTick >= 6) { S.client.send({ t: 'in', i }); S.lastSent = i; S.sendTick = 0; input.consume(); }
+    if (i !== S.lastSent || ++S.sendTick >= 4) sendInput();
   }
   if (!drawing) S.pendingEvents = [];
 }
+
+// Friends send their keys the moment they change, rather than waiting for the next frame to be drawn.
+function sendInput() {
+  if (!S.client || !S.inMatch || S.mode !== 'client') return;
+  const i = input.get();
+  S.client.sendFast({ t: 'in', i, q: ++S.outSeq });
+  S.lastSent = i; S.sendTick = 0; input.consume();
+}
+input.onChange(() => sendInput());
 
 function frame(now: number) {
   const dt = Math.min(0.1, (now - last) / 1000); last = now;

@@ -54,10 +54,15 @@ export class View {
   private club: ClubFloor | null = null;
   private snow: SnowPark | null = null;
   arena: ArenaId = 'garden';
+  private maxRatio = 1; private ratio = 1;
+  private perfT = 0; private perfFrames = 0; private perfGood = 0;
 
   constructor(public canvas: HTMLCanvasElement, public assets: Assets) {
     this.renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    // start a little below full sharpness on high resolution screens; quality() adjusts it as the game runs
+    this.maxRatio = Math.min(window.devicePixelRatio || 1, 1.5);
+    this.ratio = this.maxRatio;
+    this.renderer.setPixelRatio(this.ratio);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     // each arena's scenery lives in its own group so switching arenas is just showing one
     this.gardenGroup.add(assets.arena);
@@ -79,6 +84,23 @@ export class View {
     this.gardenGroup.add(dodo);
     this.resize();
     window.addEventListener('resize', () => this.resize());
+  }
+
+  /**
+   * Keep the frame rate up on slower computers: if it drops below about 50 frames a second, draw at a
+   * lower resolution; once it has been smooth for a while, step back up towards full sharpness.
+   */
+  private quality(dt: number) {
+    if (dt <= 0) return;
+    this.perfT += dt; this.perfFrames++;
+    if (this.perfT < 1.5) return;
+    const fps = this.perfFrames / this.perfT;
+    this.perfT = 0; this.perfFrames = 0;
+    let next = this.ratio;
+    if (fps < 48 && this.ratio > 0.6) { next = Math.max(0.6, this.ratio - 0.2); this.perfGood = 0; }
+    else if (fps > 57 && this.ratio < this.maxRatio) { if (++this.perfGood >= 3) { next = Math.min(this.maxRatio, this.ratio + 0.15); this.perfGood = 0; } }
+    else this.perfGood = 0;
+    if (next !== this.ratio) { this.ratio = next; this.renderer.setPixelRatio(next); this.resize(); }
   }
 
   resize() {
@@ -214,6 +236,7 @@ export class View {
   }
 
   update(snap: Snap | null, dt: number, localId: number) {
+    this.quality(dt);
     if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? [], snap?.npcs);
     if (this.snow?.group.visible) this.snow.update(dt, snap ? windTiming(snap.frame) : null, snap?.events ?? []);
     if (!snap) {

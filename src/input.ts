@@ -11,13 +11,14 @@ let bits = 0;
 // keys pressed since the game last read input, so a very quick tap is never lost
 let tapped = 0;
 let enabled = false;
+let changed: () => void = () => {};
 
 window.addEventListener('keydown', e => {
   if (!enabled) return;
   const b = MAP[e.code];
-  if (b) { bits |= b; tapped |= b; e.preventDefault(); }
+  if (b) { const was = bits; bits |= b; tapped |= b; e.preventDefault(); if (bits !== was) changed(); }
 });
-window.addEventListener('keyup', e => { const b = MAP[e.code]; if (b) bits &= ~b; });
+window.addEventListener('keyup', e => { const b = MAP[e.code]; if (b && (bits & b)) { bits &= ~b; if (enabled) changed(); } });
 window.addEventListener('blur', () => { bits = 0; tapped = 0; });
 
 export const input = {
@@ -25,4 +26,6 @@ export const input = {
   /** Call once the game has used the current input. */
   consume() { tapped = 0; },
   enable(on: boolean) { enabled = on; if (!on) { bits = 0; tapped = 0; } },
+  /** Called whenever a game key goes down or up. */
+  onChange(fn: () => void) { changed = fn; },
 };

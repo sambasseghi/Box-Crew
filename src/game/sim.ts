@@ -44,7 +44,9 @@ export interface Game {
 
 const G = 32, JUMP_V = 12, FPS = 60;
 export const MODE3D_FRAMES = 25 * FPS;
-const MOG_FRAMES = 7.5 * FPS;
+const MOG_FRAMES = 4.5 * FPS;
+// how fast each fighter's ultimate fills: Ben's Mog takes a lot more charging than the others
+const ULT_RATE: Record<CharId, number> = { sam: 1, ben: 0.55, dixon: 1, praneel: 1.1, devan: 1 };
 const BOUNCE_V = 20.8, SOFT_BOUNCE_V = 7;
 const ACT = B.LIGHT | B.HEAVY | B.SPECIAL | B.ULT | B.DODGE;
 const EDGE_X = 13.02, CLING_FRAMES = 150;
@@ -124,14 +126,24 @@ function applyHit(g: Game, a: Player, v: Player, hit: HitInfo,
     g.events.push({ k: 'bounce', x: v.x, y: v.y + 1, who: v.id, n: 2 });
     return;
   }
-  if (hit.special && v.char === 'praneel' && v.fx.theft <= 0) {
-    v.fx.copy = effChar(a);
-    if (v.state === 'special' && v.move === 'copyStance') { g.events.push({ k: 'clank', x: v.x, y: v.y + 1, who: v.id }); return; }
+  // Praneel's Copy stance: any attack that lands in the window is blocked, the attacker is left
+  // reeling, and Praneel learns their special to use next. A special that hits him outside it still teaches it.
+  if (v.char === 'praneel' && v.fx.theft <= 0) {
+    if (v.state === 'special' && v.move === 'copyStance' && v.t >= 2 && v.t <= 32 && !hit.beam) {
+      v.fx.copy = effChar(a);
+      setState(v, 'busy', 'copyCounter'); v.animDur = 22; v.inv = Math.max(v.inv, 24);
+      a.freeze = Math.max(a.freeze, 10);
+      knock(g, v, a, { dmg: 0, base: 7, growth: 0, angle: 30 }, Math.sign(a.x - v.x) || v.facing, 0, true);
+      setState(a, 'stunned'); a.stunLeft = 40;
+      g.events.push({ k: 'clank', x: v.x, y: v.y + 1, who: v.id, big: true });
+      return;
+    }
+    if (hit.special) v.fx.copy = effChar(a);
   }
   const dmg = hit.dmg * statScale.power(stats(a));
   v.health = Math.max(0, v.health - dmg);
-  a.meter = Math.min(100, a.meter + dmg * 1.2);
-  v.meter = Math.min(100, v.meter + dmg * 0.6);
+  a.meter = Math.min(100, a.meter + dmg * 1.2 * ULT_RATE[a.char]);
+  v.meter = Math.min(100, v.meter + dmg * 0.6 * ULT_RATE[v.char]);
   v.lastHitBy = a.id; v.fx.still = 0;
   if (v.health <= 0) {
     knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD, true);
@@ -150,6 +162,12 @@ function knock(g: Game, a: Player, v: Player, hit: HitInfo, dirX: number, dirD =
   const kb = (hit.base + hit.growth * hit.dmg * (0.4 + 2.6 * lowHp)) / statScale.weight(stats(v));
   const ang = hit.angle * Math.PI / 180;
   const h = Math.cos(ang) * kb, len = Math.hypot(dirX, dirD) || 1;
+  if (hit.beam) {
+    // Ben's held beam burns and shoves, but never stuns, so you can always fight back or get out of it
+    v.vx += (h * dirX / len - v.vx) * 0.5; v.vd += (h * dirD / len - v.vd) * 0.5;
+    if (!quiet) g.events.push({ k: 'hit', x: v.x, y: v.y + 1, who: v.id, dmg: hit.dmg, src: 'beam' });
+    return;
+  }
   v.vx = h * dirX / len; v.vd = h * dirD / len; v.vy = Math.sin(ang) * kb;
   if (kb < 0.5) return;
   v.grounded = false; v.y += 0.02;
@@ -336,7 +354,7 @@ function specialTick(g: Game, p: Player) {
       return;
     case 'copyStance':
       p.vx *= 0.8;
-      if (t >= 40) toFree(p);
+      if (t >= 36) toFree(p);
       return;
     case 'devan':
       p.vx *= 0.7;
@@ -364,7 +382,7 @@ function doUlt(g: Game, p: Player) {
     let best: Player | null = null, bd = 1e9;
     for (const q of g.players) if (canHit(g, p, q)) { const dd = Math.hypot(q.x - p.x, q.y - p.y); if (dd < bd) { bd = dd; best = q; } }
     p.fx.theftChar = best ? effChar(best) : 'sam';
-    if (best) best.meter = Math.max(0, best.meter - 15);
+    if (best) best.meter = Math.max(0, best.meter - 35);
   }
   void anim;
 }
@@ -376,7 +394,7 @@ function ultTick(g: Game, p: Player) {
   if (c === 'dixon' && t === 30) {
     for (const v of g.players) if (canHit(g, p, v) && v.inv <= 0) {
       v.health = Math.max(1, v.health - 6);
-      setState(v, 'stunned'); v.stunLeft = 150; v.vx = 0; v.vd = 0;
+      setState(v, 'stunned'); v.stunLeft = 240; v.vx = 0; v.vd = 0;
     }
     g.events.push({ k: 'riff', x: p.x, y: p.y + 1 });
   }
@@ -493,7 +511,7 @@ function stepPlayer(g: Game, p: Player) {
     else if (pr & B.SPECIAL && p.specialCd <= 0) {
       if (c === 'praneel' && p.char === 'praneel' && fx.theft <= 0) {
         if (fx.copy) { const stolen = fx.copy; fx.copy = null; doSpecial(g, p, stolen, true); p.move = stolen + ':copy'; }
-        else { startMove(p, 'special', 'copyStance'); p.specialCd = 40; }
+        else { startMove(p, 'special', 'copyStance'); p.specialCd = 30; }
       } else doSpecial(g, p, c);
     }
     else if (pr & B.HEAVY) startMove(p, 'attack', 'heavy');
@@ -517,7 +535,7 @@ function stepPlayer(g: Game, p: Player) {
       for (const h of m.hits) if (f >= h.start && f <= h.end) boxHit(g, p, h);
       if (c === 'praneel' && p.move === 'heavy' && Math.floor(f) === 48) {
         // Thousand Cuts: the damage lands once the swords click back in
-        for (const id of p.hitIds) { const v = g.players.find(q => q.id === id); if (v && v.state !== 'dead') { v.hitIds = []; applyHit(g, p, v, { dmg: 13, base: 7, growth: 0.6, angle: 45 }, -p.facing); } }
+        for (const id of p.hitIds) { const v = g.players.find(q => q.id === id); if (v && v.state !== 'dead') { v.hitIds = []; applyHit(g, p, v, { dmg: 16, base: 8, growth: 0.65, angle: 45 }, -p.facing); } }
       }
       if (f >= m.frames) { if (m.light) p.chain = 18; toFree(p); }
       p.animDur = m.frames / atkSpd;
@@ -741,7 +759,7 @@ function pickAnim(g: Game, p: Player) {
     }
     case 'ult': name = ULT_ANIM[p.move as CharId][0]; dur = ULT_ANIM[p.move as CharId][1]; break;
     case 'dodge': name = DODGE_ANIM[c]; dur = ({ sam: 36, ben: 28, dixon: 50, praneel: 26, devan: 34 } as any)[c]; break;
-    case 'busy': name = p.move === 'rageEnd' ? 'Sam_RageEnd' : pre + 'Idle'; dur = p.animDur; break;
+    case 'busy': name = p.move === 'rageEnd' ? 'Sam_RageEnd' : p.move === 'copyCounter' ? 'Praneel_Shove' : pre + 'Idle'; dur = p.animDur; break;
     case 'hitstun': name = pre + 'Hit'; dur = 18; break;
     case 'launch': name = pre + (p.t < 8 ? 'Launch' : 'Tumble'); break;
     case 'stunned': name = pre + 'Stunned'; break;
@@ -755,8 +773,10 @@ function pickAnim(g: Game, p: Player) {
 // ---------------------------------------------------------------- game step
 
 export function step(g: Game, inputs: Record<number, number>) {
-  if (g.over) return;
+  // clear last frame's events first: once the match is over nothing new happens, and the final
+  // knockout must not fire again every frame (that was the explosion stuck shaking the screen)
   g.events = [];
+  if (g.over) return;
   g.frame++;
   for (const p of g.players) { p.prev = p.input; p.input = inputs[p.id] ?? 0; }
   for (const p of g.players) if (!p.out) stepPlayer(g, p);
