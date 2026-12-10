@@ -236,7 +236,53 @@ const frostbite: Song = {
   },
 };
 
-const SONGS = { lobby: patio, match: brawl, club: nightShift, snow: frostbite };
+// ---------------------------------------------------------------- Midnight Feast (the Sleepover)
+// A sneaky, swung little tune: a music box melody over soft electric piano, a round plucky bass,
+// brushy drums and a shaker. It gets busier in 3D and sudden death like the others.
+const FEAST_A: number[][] = [[53, 57, 60, 64], [52, 55, 59, 62], [50, 53, 57, 60], [48, 52, 55, 59]];       // Fmaj7 Em7 Dm7 Cmaj7
+const FEAST_B: number[][] = [[46, 50, 53, 57], [45, 48, 52, 55], [43, 46, 50, 53], [48, 53, 55, 58]];       // Bbmaj7 Am7 Gm7 C7sus
+const FEAST_TUNE: Note[][] = [
+  [[0, 81, 2], [2, 79, 2], [4, 76, 4], [10, 74, 2], [12, 76, 4]],
+  [[0, 79, 3], [3, 76, 1], [4, 74, 4], [8, 72, 2], [10, 74, 2], [12, 71, 4]],
+  [[0, 77, 2], [2, 76, 2], [4, 74, 2], [6, 72, 2], [8, 69, 4], [12, 72, 4]],
+  [[0, 71, 2], [2, 72, 2], [4, 74, 4], [8, 76, 6], [14, 79, 2]],
+];
+// a music box: a pure tone and its octave, quick to fade, with a little wobble
+const musicBox = (t: number, m: number, out: AudioNode, v = 1) => {
+  E.osc({ t, f: mtof(m), dur: 0.9, vol: 0.05 * v, vib: [6, 4], dest: out, verb: 0.4 });
+  E.osc({ t, f: mtof(m + 12), dur: 0.35, vol: 0.018 * v, dest: out, verb: 0.4 });
+};
+const feast: Song = {
+  bpm: 98, swing: 0.32, bars: 32,
+  step(bar, s, t, out, intensity, sl) {
+    const sec = Math.floor(bar / 8) % 4, b = bar % 8;
+    const chorus = sec % 2 === 1;
+    const ch = (chorus ? FEAST_B : FEAST_A)[b % 4];
+    const hot = intensity > 0 || sec === 3;
+    // brushy drums: a soft kick, a rim click on two and four, a shaker on the eighths
+    if (s === 0 || s === 10 || (hot && s === 7)) kick(t, out, 0.6);
+    if (s === 4 || s === 12) { E.noise({ t, type: 'highpass', f: 3000, dur: 0.05, vol: 0.12, dest: out }); E.osc({ t, type: 'triangle', f: 900, dur: 0.02, vol: 0.05, dest: out }); }
+    if (hot && (s === 4 || s === 12)) snare(t, out, 0.6);
+    if (s % 2 === 0) E.noise({ t, type: 'highpass', f: 6500, dur: 0.05, vol: s % 4 === 2 ? 0.05 : 0.03, dest: out });
+    if (hot && s % 2 === 1) hat(t, out, 0.4);
+    // round plucky bass walking under the chords
+    if (s === 0 || s === 6 || s === 10 || (s === 14 && b % 2 === 1)) {
+      const m = ch[0] - 12 + (s === 6 ? 7 : s === 10 ? 12 : s === 14 ? 10 : 0);
+      E.osc({ t, type: 'triangle', f: mtof(m), dur: sl * 2.5, vol: 0.2, dest: out });
+      E.osc({ t, f: mtof(m), dur: sl * 1.5, vol: 0.08, dest: out });
+    }
+    // soft electric piano comping on the off beats
+    if (s === 2 || s === 8 || (chorus && s === 13)) for (const m of ch) E.osc({ t, type: 'triangle', f: mtof(m + 12), dur: sl * 3, vol: 0.022, vib: [5, 3], dest: out, pan: m % 2 ? 0.25 : -0.25, verb: 0.25 });
+    // the music box tune in the verses, an answer an octave up in the chorus
+    for (const [st, m] of FEAST_TUNE[b % 4]) if (st === s) {
+      if (!chorus || b >= 4) musicBox(t, m + (chorus ? 5 : 0), out, chorus ? 0.8 : 1);
+      if (hot) E.osc({ t, type: 'square', f: mtof(m - 12), dur: sl * 1.5, vol: 0.02, lp: 2000, dest: out });
+    }
+    if (chorus && b < 4 && s % 4 === 0) musicBox(t, ch[(s / 4) % 4] + 24, out, 0.6);
+  },
+};
+
+const SONGS = { lobby: patio, match: brawl, club: nightShift, snow: frostbite, living: feast };
 export type SongName = keyof typeof SONGS;
 
 class Music {
@@ -275,6 +321,13 @@ class Music {
     const ctx = E.ctx; if (!ctx || !this.filter) return;
     const f = this.filter.frequency, t = ctx.currentTime;
     f.cancelScheduledValues(t); f.setValueAtTime(f.value, t); f.exponentialRampToValueAtTime(380, t + seconds);
+  }
+
+  /** Lights out: the music goes muffled, like it's coming from the next room. */
+  muffle(on: boolean) {
+    const ctx = E.ctx; if (!ctx || !this.filter) return;
+    const f = this.filter.frequency, t = ctx.currentTime;
+    f.cancelScheduledValues(t); f.setValueAtTime(f.value, t); f.exponentialRampToValueAtTime(on ? 650 : 20000, t + (on ? 0.25 : 0.8));
   }
 
   /** The drop: the filter snaps open and the track goes full for a while. */

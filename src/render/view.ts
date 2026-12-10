@@ -10,7 +10,8 @@ import { Effects, TEX } from './fx';
 import { buildDodo } from './dodo';
 import { ClubFloor } from './club';
 import { SnowPark } from './snow';
-import { ArenaId, danceTiming, windTiming } from '../game/stage';
+import { LivingRoom } from './living';
+import { ArenaId, danceTiming, windTiming, lightsTiming } from '../game/stage';
 import { groundAt, roofAt, onStreet, streetGround } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
@@ -53,6 +54,7 @@ export class View {
   private gardenSky = '';
   private club: ClubFloor | null = null;
   private snow: SnowPark | null = null;
+  private living: LivingRoom | null = null;
   arena: ArenaId = 'garden';
   private maxRatio = 1; private ratio = 1;
   private perfT = 0; private perfFrames = 0; private perfGood = 0;
@@ -230,15 +232,21 @@ export class View {
       const snow = new SnowPark(); this.snow = snow; this.scene.add(snow.group);
       loadArenaModel('snow').then(m => snow.setModel(m)).catch(e => console.warn('snow model', e));
     }
+    if (id === 'living' && !this.living) {
+      const room = new LivingRoom(); this.living = room; this.scene.add(room.group);
+      loadArenaModel('living').then(m => room.setModel(m)).catch(e => console.warn('living model', e));
+    }
     if (this.club) this.club.group.visible = id === 'club';
     if (this.snow) this.snow.group.visible = id === 'snow';
-    this.canvas.style.background = id === 'club' ? ClubFloor.sky : id === 'snow' ? SnowPark.sky : this.gardenSky;
+    if (this.living) this.living.group.visible = id === 'living';
+    this.canvas.style.background = id === 'club' ? ClubFloor.sky : id === 'snow' ? SnowPark.sky : id === 'living' ? LivingRoom.sky : this.gardenSky;
   }
 
   update(snap: Snap | null, dt: number, localId: number) {
     this.quality(dt);
     if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? [], snap?.npcs);
     if (this.snow?.group.visible) this.snow.update(dt, snap ? windTiming(snap.frame) : null, snap?.events ?? []);
+    if (this.living?.group.visible) this.living.update(dt, snap ? lightsTiming(snap.frame) : null, snap?.events ?? []);
     if (!snap) {
       this.menuCamera(dt);
       this.stepTrampolines(dt);

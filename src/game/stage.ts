@@ -17,6 +17,8 @@ export interface Ice { x0: number; x1: number; d0: number; d1: number }
  * gx0 to gx1 is the gap, d1 how far back you can go, x0 to x1 how far along, and the road dips a little.
  */
 export interface Street { gx0: number; gx1: number; d1: number; x0: number; x1: number; road: [number, number]; roadY: number }
+/** Lights out: every so often the room goes dark for a few seconds, with a shout first. */
+export interface Lights { period: number; warn: number; dur: number; first: number }
 /** Gusts of wind that blow everyone sideways for a few seconds, with a warning first. */
 export interface Wind { period: number; warn: number; dur: number; first: number; push: number }
 /**
@@ -42,6 +44,7 @@ export interface StageDef {
   ice?: Ice;
   wind?: Wind;
   street?: Street;
+  lights?: Lights;
   depth: { front: number; back: number };
   blast: { left: number; right: number; bottom: number; top: number };
   spawns: number[];
@@ -49,7 +52,7 @@ export interface StageDef {
   surface: (x: number, y: number) => Surface;
 }
 
-export type ArenaId = 'garden' | 'club' | 'snow';
+export type ArenaId = 'garden' | 'club' | 'snow' | 'living';
 
 const FPS = 60;
 
@@ -173,7 +176,50 @@ const SNOW: StageDef = {
   surface: (x, y) => (y > 3.2 ? 'snow' : y > 0.6 ? 'wood' : Math.abs(x) < 4.5 ? 'ice' : 'snow'),
 };
 
-export const STAGES: Record<ArenaId, StageDef> = { garden: GARDEN, club: CLUB, snow: SNOW };
+// The Sleepover: a living room late at night. The sofa on the left with the landing above it,
+// a blanket fort in the middle whose sheet you can bounce on, the TV and a bookcase you can climb on
+// the right, and a big lampshade hanging at the top. Every so often Mum shouts lights out.
+const LIVING: StageDef = {
+  id: 'living',
+  name: 'Sleepover',
+  ready: true,
+  colour: '#ff9f43',
+  grounds: [{ x0: -13, x1: 13, y: 0 }],
+  platforms: [
+    { x0: -12.0, x1: -7.0, y: 0.95, d0: -0.62, d1: 1.4 },    // sofa seat
+    { x0: -12.4, x1: -11.98, y: 1.25, d0: -0.6, d1: 2.05 },  // sofa arms
+    { x0: -7.02, x1: -6.6, y: 1.25, d0: -0.6, d1: 2.05 },
+    { x0: -12.4, x1: -6.6, y: 1.8, d0: -0.1, d1: 2.2 },      // top of the sofa back
+    { x0: -13, x1: -9.4, y: 4.4, d0: -0.45, d1: 2.9 },       // the landing at the top of the stairs
+    { x0: 5.2, x1: 9.8, y: 0.75, d0: -0.05, d1: 1.15 },      // TV cabinet
+    { x0: 5.6, x1: 9.4, y: 3.05, d0: -0.05, d1: 0.62 },      // top of the TV
+    { x0: 10.52, x1: 12.88, y: 1.72, d0: -0.2, d1: 1.0 },    // bookcase shelves
+    { x0: 10.52, x1: 12.88, y: 3.37, d0: -0.2, d1: 1.0 },
+    { x0: 10.4, x1: 13, y: 5.0, d0: -0.2, d1: 1.0 },         // top of the bookcase
+    { x0: -1.2, x1: 2.0, y: 6.58, d0: -1.3, d1: 1.9 },       // the hanging lampshade
+  ],
+  walls3d: [
+    { x0: -12.4, x1: -6.6, d0: -0.55, d1: 2.0, top: 0.92 },  // sofa
+    { x0: -12.4, x1: -6.6, d0: 1.4, d1: 2.2, top: 1.78 },    // sofa back
+    { x0: -13, x1: -11.6, d0: 2.9, d1: 8.5, top: 4.4 },      // the stairs
+    { x0: -6.15, x1: -5.75, d0: 1.4, d1: 1.8, top: 3.6 },    // floor lamp
+    { x0: -3.8, x1: 3.8, d0: 2.35, d1: 2.45, top: 2.05 },    // back of the blanket fort
+    { x0: 5.2, x1: 9.8, d0: 0.0, d1: 1.15, top: 0.72 },      // TV cabinet
+    { x0: 5.6, x1: 9.4, d0: 0.4, d1: 0.62, top: 3.0 },       // TV
+    { x0: 10.4, x1: 13, d0: 0.45, d1: 1.05, top: 4.95 },     // books at the back of the bookcase
+  ],
+  roofs: [],
+  trampolines: [{ x: 0, d: 1.05, r: 3.0, top: 1.86 }],      // the sheet over the fort
+  npcs: [],
+  lights: { period: 28 * FPS, warn: Math.round(1.5 * FPS), dur: 7 * FPS, first: 22 * FPS },
+  depth: { front: -3, back: 8.5 },
+  blast: { left: -21, right: 21, bottom: -12, top: 17 },
+  spawns: [-9.5, 7.5, -4.6, 4.6, 11.7],
+  respawn: { x: -4.8, y: 8.5 },
+  surface: (x, y) => (y > 0.5 && y < 2 && x < -6.5 ? 'grass' : y < 0.1 && Math.abs(x - 0.2) < 3.8 ? 'grass' : 'wood'),
+};
+
+export const STAGES: Record<ArenaId, StageDef> = { garden: GARDEN, club: CLUB, snow: SNOW, living: LIVING };
 export const ARENA_IDS = Object.keys(STAGES) as ArenaId[];
 /** Arenas players can pick right now. */
 export const readyArenas = () => ARENA_IDS.filter(id => STAGES[id].ready);
@@ -221,6 +267,20 @@ export function onStreet(d: number): boolean { return !!STAGE.street && d > STAG
 /** Ground height out on the street: the pavements are level, the road sits a little lower. */
 export function streetGround(d: number): number {
   const s = STAGE.street!; return d > s.road[0] && d < s.road[1] ? s.roadY : 0;
+}
+
+/**
+ * Where lights out is up to. dark ramps 0 to 1 while the room is dark, warn is the second or so
+ * before when Mum shouts, until counts frames to the next time the lights go off.
+ */
+export function lightsTiming(frame: number): { until: number; warn: boolean; dark: number } | null {
+  const l = STAGE.lights; if (!l) return null;
+  const t = frame - l.first;
+  if (t < 0) return { until: -t, warn: -t <= l.warn, dark: 0 };
+  const ph = t % l.period;
+  const off = ph < l.dur;
+  const until = ph === 0 ? 0 : l.period - ph;
+  return { until, warn: !off && until <= l.warn, dark: off ? Math.min(1, ph / 6, (l.dur - ph) / 20) : 0 };
 }
 
 /** Is this spot on the ice? */

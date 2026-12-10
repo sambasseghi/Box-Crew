@@ -49,6 +49,16 @@ const R: Record<string, Recipe> = {
   stepStone: ({ t, pan, p, v }) => { E.noise({ t, pan, f: 2600 * p, q: 2, dur: 0.03, vol: 0.05 * v }); E.osc({ t, pan, f: 240 * p, dur: 0.03, vol: 0.03 * v }); },
   stepGrass: ({ t, pan, p, v }) => E.noise({ t, pan, type: 'lowpass', f: 1400 * p, f2: 400, dur: 0.07, vol: 0.07 * v }),
   stepWood: ({ t, pan, p, v }) => { E.osc({ t, pan, f: 190 * p, f2: 140 * p, dur: 0.06, vol: 0.08 * v }); E.noise({ t, pan, f: 900 * p, q: 2, dur: 0.03, vol: 0.04 * v }); },
+  // Mum calling from the hall: "Lights out!"
+  mumShout: ({ t, v }) => {
+    E.voice({ t, dur: 0.34, vol: 0.26 * v, a: 0.02, drive: 1.5, breath: 0.1, verb: 0.45,
+      pitch: [[0, 250], [0.12, 300], [0.34, 285]], formants: [[760, 8, 1], [1250, 9, 0.6], [2650, 11, 0.22]] });
+    E.noise({ t: t + 0.3, type: 'highpass', f: 5200, dur: 0.07, vol: 0.06 * v });
+    E.voice({ t: t + 0.44, dur: 0.5, vol: 0.28 * v, a: 0.02, drive: 1.5, breath: 0.1, verb: 0.45,
+      pitch: [[0, 330], [0.15, 320], [0.5, 230]], formants: [[640, 8, 1], [980, 9, 0.6], [2450, 11, 0.2]] });
+  },
+  // the light switch going click
+  switchClick: ({ t, v }) => { E.noise({ t, type: 'highpass', f: 2500, dur: 0.025, vol: 0.2 * v }); E.osc({ t, type: 'square', f: 1800, f2: 900, dur: 0.02, vol: 0.06 * v }); E.osc({ t: t + 0.03, type: 'triangle', f: 220, dur: 0.05, vol: 0.08 * v }); },
   levelUp: ({ t, v }) => {
     // a bright rising arpeggio with a sparkle on top
     [72, 76, 79, 84, 88].forEach((m, i) => { E.osc({ t: t + i * 0.07, type: 'square', f: mtof(m), dur: 0.22, vol: 0.06 * v, lp: 3500, verb: 0.3 }); E.osc({ t: t + i * 0.07, f: mtof(m + 12), dur: 0.3, vol: 0.03 * v }); });

@@ -436,7 +436,7 @@ function startMatchView(arena: ArenaId = 'garden') {
   view.clearPlayers();
   view.setArena(arena);
   director.reset();
-  music.play(arena === 'club' ? 'club' : arena === 'snow' ? 'snow' : 'match');
+  music.play(arena === 'club' ? 'club' : arena === 'snow' ? 'snow' : arena === 'living' ? 'living' : 'match');
   sfx('start');
   h(`<div class="match"><div class="esc-hint">Tab for menu</div></div>`);
   S.hud = new Hud($('.match'), S.localId);

@@ -87,6 +87,9 @@ export class SoundDirector {
       case 'buildup': sfx('riser'); music.build(3); break;
       case 'drop': sfx('drop'); music.drop(); break;
       case 'gustwarn': sfx('gustWarn'); break;
+      case 'lightswarn': sfx('mumShout'); break;
+      case 'lightsout': sfx('switchClick'); music.muffle(true); break;
+      case 'lightson': sfx('switchClick'); music.muffle(false); break;
       case 'gust': sfx('gust', { x: -(e.n ?? 1) * 6 }); break;
       case 'bounce': if (e.n === 3) { sfx('floorLaunch', { x, v: 0.8 }); break; }
         sfx(e.n === 0 ? 'bounceSoft' : e.n === 2 ? 'bellyBoing' : 'bounce', { x }); break;

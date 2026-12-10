@@ -1,5 +1,5 @@
 import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
-import { STAGE, STAGES, groundAt, roofAt, setStage, danceTiming, windTiming, onIce, onStreet, streetGround, ArenaId } from './stage';
+import { STAGE, STAGES, groundAt, roofAt, setStage, danceTiming, windTiming, lightsTiming, onIce, onStreet, streetGround, ArenaId } from './stage';
 
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
@@ -28,7 +28,7 @@ export interface Player {
 
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean; arena?: string }
 
-export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop' | 'gustwarn' | 'gust';
+export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop' | 'gustwarn' | 'gust' | 'lightswarn' | 'lightsout' | 'lightson';
 export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage'; d?: number; npc?: number }
 
 /** A background person. st: 0 at home, 1 knocked about, 2 walking back home. seq goes up on every hit. */
@@ -699,7 +699,8 @@ function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
     if (Math.abs(p.x - t.x) > t.r) continue;
     if (g.mode3d > 0 && Math.abs(p.d - t.d) > t.r) continue;
     const fromAbove = p.y <= t.top && py >= t.top - 0.35;
-    const walkedOn = wasGrounded && p.y <= t.top && p.y >= -0.1;
+    // walking onto a low trampoline bounces you too, but not walking underneath a high one like the fort
+    const walkedOn = wasGrounded && p.y <= t.top && p.y >= -0.1 && t.top - p.y < 0.7;
     if (!fromAbove && !walkedOn) continue;
     const soft = (p.input & B.DOWN) !== 0;
     p.y = t.top; p.grounded = false; p.onPlatform = false;
@@ -707,7 +708,7 @@ function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
     const def = CHARS[effChar(p)];
     p.jumps = def.jumps - 1; p.fx.swimUsed = false; p.hop = false;
     if (p.state === 'idle' || p.state === 'run' || p.state === 'land' || p.state === 'air') { setState(p, 'air'); p.animStamp++; }
-    g.events.push({ k: 'bounce', x: t.x, y: t.top, who: p.id, n: soft ? 0 : 1 });
+    g.events.push({ k: 'bounce', x: t.r > 1.5 ? p.x : t.x, y: t.top, who: p.id, n: soft ? 0 : 1 });
     return true;
   }
   return false;
@@ -783,6 +784,7 @@ export function step(g: Game, inputs: Record<number, number>) {
   for (const p of g.players) if (!p.out) stepPlayer(g, p);
   danceFloor(g);
   windEvents(g);
+  lightsEvents(g);
   stepNpcs(g);
   for (const p of g.players) pickAnim(g, p);
   if (g.mode3d > 0) g.mode3d--;
@@ -817,6 +819,14 @@ function windEvents(g: Game) {
   const w = windTiming(g.frame); if (!w || !STAGE.wind) return;
   if (w.building && w.until === STAGE.wind.warn) g.events.push({ k: 'gustwarn', x: 0, y: 0, n: w.dir });
   if (w.until === 0 && g.frame >= STAGE.wind.first) g.events.push({ k: 'gust', x: 0, y: 0, n: w.dir });
+}
+
+// The Sleepover's lights: Mum shouts, the lights go off, then back on.
+function lightsEvents(g: Game) {
+  const l = lightsTiming(g.frame), L = STAGE.lights; if (!l || !L) return;
+  if (l.warn && l.until === L.warn) g.events.push({ k: 'lightswarn', x: 0, y: 0 });
+  if (l.until === 0 && g.frame >= L.first) g.events.push({ k: 'lightsout', x: 0, y: 0 });
+  if (g.frame >= L.first && (g.frame - L.first) % L.period === L.dur) g.events.push({ k: 'lightson', x: 0, y: 0 });
 }
 
 function sideOf(g: Game, p: Player) { return g.settings.teams ? 'team' + p.team : 'p' + p.id; }
