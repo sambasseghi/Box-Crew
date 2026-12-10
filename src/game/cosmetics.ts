@@ -16,8 +16,8 @@ export const OUTFITS: Record<CharId, Outfit[]> = {
     { name: 'Classic', level: 1, colours: {} },
     { name: 'Midnight', level: 5, colours: { S_Shirt: [0.07, 0.07, 0.09], S_ShirtTrim: [0.16, 0.16, 0.19], S_Print: [0.92, 0.72, 0.2], S_Shoe: [0.1, 0.1, 0.12] } },
     { name: 'Royal', level: 15, colours: { S_Shirt: [0.1, 0.24, 0.75], S_ShirtTrim: [0.07, 0.17, 0.55], S_Print: [0.97, 0.97, 0.97], S_Pants: [0.92, 0.92, 0.94], S_PantsTrim: [0.1, 0.24, 0.75] } },
-    { name: 'Champion', level: 30, colours: { S_Shirt: [0.8, 0.08, 0.1], S_ShirtTrim: [0.6, 0.05, 0.07], S_Print: [0.95, 0.75, 0.2], S_Pants: [0.88, 0.66, 0.15], S_PantsTrim: [0.6, 0.05, 0.07], S_Wrap: [0.95, 0.75, 0.2] } },
-    { name: 'Toxic', level: 50, colours: { S_Shirt: [0.35, 0.9, 0.18], S_ShirtTrim: [0.2, 0.65, 0.1], S_Print: [0.08, 0.08, 0.1], S_Pants: [0.34, 0.08, 0.55], S_PantsTrim: [0.35, 0.9, 0.18], S_Shoe: [0.34, 0.08, 0.55] } },
+    { name: 'Toxic', level: 30, colours: { S_Shirt: [0.35, 0.9, 0.18], S_ShirtTrim: [0.2, 0.65, 0.1], S_Print: [0.08, 0.08, 0.1], S_Pants: [0.34, 0.08, 0.55], S_PantsTrim: [0.35, 0.9, 0.18], S_Shoe: [0.34, 0.08, 0.55] } },
+    { name: 'Champion', level: 50, colours: { S_Shirt: [0.8, 0.08, 0.1], S_ShirtTrim: [0.6, 0.05, 0.07], S_Print: [0.95, 0.75, 0.2], S_Pants: [0.88, 0.66, 0.15], S_PantsTrim: [0.6, 0.05, 0.07], S_Wrap: [0.95, 0.75, 0.2] } },
   ],
   ben: [
     { name: 'Classic', level: 1, colours: {} },
