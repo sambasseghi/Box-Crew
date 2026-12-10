@@ -594,7 +594,9 @@ function stepPlayer(g: Game, p: Player) {
       if (p.grounded && p.onPlatform) { p.drop = 14; p.grounded = false; p.y -= 0.05; }
       else if (!p.grounded && p.vy < 6) p.vy = Math.min(p.vy, -15);
     }
-    if (p.grounded) setState2(p, Math.abs(p.vx) > 0.6 && dirX !== 0 ? 'run' : (p.state === 'land' && p.t < 8 ? 'land' : 'idle'));
+    // walking in depth with W and S counts as running too, so the fighter runs and turns to face that way
+    const moving = (Math.abs(p.vx) > 0.6 && dirX !== 0) || (in3d && Math.abs(p.vd) > 0.6 && dirD !== 0);
+    if (p.grounded) setState2(p, moving ? 'run' : (p.state === 'land' && p.t < 8 ? 'land' : 'idle'));
   } else {
     if (in3d && p.grounded) p.vd *= slick ? 0.97 : 0.8;
     // mid attack or knocked about: the wind still nudges you along
