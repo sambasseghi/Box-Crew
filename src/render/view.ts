@@ -266,7 +266,7 @@ export class View {
       // Praneel's Shadow: nearly invisible to everyone else, see-through to yourself
       const invis = (p.flags & F.INVIS) !== 0;
       setOpacity(m.root, invis ? (p.id === localId ? 0.35 : 0.0) : (p.flags & F.INV) && p.st === 'respawn' ? (Math.sin(performance.now() / 60) > 0 ? 1 : 0.4) : 1);
-      this.beam(p, cur, dt, snap.mode3d > 0);
+      this.beam(p, cur, dt, snap.mode3d > 0, m);
       this.respawnCloud(p, cur);
       this.trail(p, cur, dt);
       this.shadow(m, p, cur, snap.mode3d > 0);
@@ -352,8 +352,6 @@ export class View {
       for (const mat of m.skinMats) mat.uniforms.color.value.setRGB(red ? 0.96 : 0.84, red ? 0.34 : 0.6, red ? 0.28 : 0.45);
     }
     if (p.eff === 'ben') {
-      const mog = (p.flags & F.MOG) !== 0;
-      if (mog && !/Mog/.test(p.anim)) { this.bone(m, 'eye.L', 1.55); this.bone(m, 'eye.R', 1.55); }
       this.bone(m, 'laser.L', 0.0001); this.bone(m, 'laser.R', 0.0001);
       if (p.flags & F.LOVE) this.bone(m, 'hearts', 1 + 0.15 * Math.sin(performance.now() / 120));
     }
@@ -379,8 +377,8 @@ export class View {
         if (e.src === 'beam') {
           // Ben's beam: a small steady fizz where it touches, no big impact every tick
           if (who) who.m.flash = 0.45;
-          this.fx.glow(e.x, e.y + 0.3, z + 0.6, { color: 0x6fb6ff, size: 1.3, life: 0.14 });
-          for (let i = 0; i < 4; i++) { const a = Math.random() * Math.PI * 2; this.fx.fleck(e.x, e.y + 0.3, z + 0.6, new THREE.Vector3(Math.cos(a) * 4, Math.sin(a) * 4, 0), { color: 0xcfe9ff, size: 0.1, life: 0.2 }); }
+          this.fx.glow(e.x, e.y + 0.3, z + 0.6, { color: 0x5aff7a, size: 1.3, life: 0.14 });
+          for (let i = 0; i < 4; i++) { const a = Math.random() * Math.PI * 2; this.fx.fleck(e.x, e.y + 0.3, z + 0.6, new THREE.Vector3(Math.cos(a) * 4, Math.sin(a) * 4, 0), { color: 0xcfffd8, size: 0.1, life: 0.2 }); }
           this.shake(0.03);
           break;
         }
@@ -644,14 +642,15 @@ export class View {
     m.shadow.scale.set(w, 1, w * 0.6);
   }
 
-  // ---------------------------------------------------------------- Ben's beam: one neon beam, white core and blue glow
-  private beam(p: PSnap, cur: THREE.Vector3, dt: number, in3d = false) {
+  // ---------------------------------------------------------------- Ben's beam: one neon green beam out of the console he pulls off his back
+  private muzzleAt = new THREE.Vector3();
+  private beam(p: PSnap, cur: THREE.Vector3, dt: number, in3d = false, m?: Model) {
     let b = this.beams.get(p.id);
     const on = (p.flags & (F.LASER | F.BEAM)) !== 0 && p.eff === 'ben' && !p.out && p.st !== 'dead';
     if (!b) {
       b = new THREE.Group();
       const mat = new THREE.ShaderMaterial({
-        uniforms: { time: { value: 0 }, glow: { value: new THREE.Color(0x2a7dff) }, alpha: { value: 1 } },
+        uniforms: { time: { value: 0 }, glow: { value: new THREE.Color(0x22ff5a) }, alpha: { value: 1 } },
         vertexShader: `varying vec2 vUv; void main() { vUv = uv; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }`,
         fragmentShader: `uniform float time; uniform vec3 glow; uniform float alpha; varying vec2 vUv;
           void main() {
@@ -661,7 +660,7 @@ export class View {
             float outer = exp(-v * v * 3.0);
             float flow = 0.92 + 0.08 * sin(vUv.x * 60.0 - time * 18.0);
             float ends = smoothstep(0.0, 0.015, vUv.x) * (1.0 - smoothstep(0.8, 1.0, vUv.x));
-            vec3 col = glow * (outer * 0.5 + inner * 0.95) * flow + vec3(1.0) * core * 1.3 + vec3(0.6, 0.85, 1.0) * inner * 0.25;
+            vec3 col = glow * (outer * 0.5 + inner * 0.95) * flow + vec3(1.0) * core * 1.3 + vec3(0.7, 1.0, 0.75) * inner * 0.25;
             float a = clamp(outer * 0.75 + core, 0.0, 1.0) * alpha * ends;
             gl_FragColor = vec4(col, a);
           }`,
@@ -671,7 +670,7 @@ export class View {
       const a = new THREE.Mesh(geo, mat), c = new THREE.Mesh(geo, mat);
       c.rotation.x = Math.PI / 2;
       b.add(a, c);
-      const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0x9fd0ff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
+      const flare = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0xa8ffb8, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       const core = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.glow, color: 0xffffff, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending }));
       this.scene.add(flare, core);
       b.userData = { mat, flare, core, sparkT: 0, flat: c };
@@ -686,17 +685,20 @@ export class View {
     u.mat.uniforms.time.value = this.beamTime;
     const strong = (p.flags & F.BEAM) !== 0;
     const w = (strong ? 0.85 : 0.6) * (1 + 0.025 * Math.sin(this.beamTime * 9));
-    const ox = cur.x + p.f * 0.3, oy = cur.y + 1.55;
-    b.position.set(ox, oy, cur.z + 0.05);
+    // the beam leaves the front of the console in his hands
+    let ox = cur.x + p.f * 0.45, oy = cur.y + 1.0, oz = cur.z + 0.05;
+    const muzzle = m?.bones.get('muzzle');
+    if (muzzle) { muzzle.updateWorldMatrix(true, false); muzzle.getWorldPosition(this.muzzleAt); ox = this.muzzleAt.x; oy = this.muzzleAt.y; oz = this.muzzleAt.z + 0.05; }
+    b.position.set(ox, oy, oz);
     b.scale.set(18 * p.f, w, w);
     const fs = (strong ? 1.6 : 1.2) * (1 + 0.04 * Math.sin(this.beamTime * 7));
-    u.flare.position.set(ox, oy, cur.z + 0.1); u.flare.scale.setScalar(fs);
-    u.core.position.set(ox, oy, cur.z + 0.12); u.core.scale.setScalar(fs * 0.45);
+    u.flare.position.set(ox, oy, oz + 0.05); u.flare.scale.setScalar(fs);
+    u.core.position.set(ox, oy, oz + 0.07); u.core.scale.setScalar(fs * 0.45);
     u.sparkT += dt;
     if (u.sparkT > 0.03) {
       u.sparkT = 0;
       const along = 1 + Math.random() * 14;
-      this.fx.fleck(ox + p.f * along, oy + (Math.random() - 0.5) * 0.2, cur.z + 0.1, new THREE.Vector3(p.f * 2, (Math.random() - 0.5) * 3, 0), { color: Math.random() < 0.5 ? 0xbfe6ff : 0x2a7dff, size: 0.12, life: 0.25 });
+      this.fx.fleck(ox + p.f * along, oy + (Math.random() - 0.5) * 0.2, oz + 0.05, new THREE.Vector3(p.f * 2, (Math.random() - 0.5) * 3, 0), { color: Math.random() < 0.5 ? 0xc8ffd2 : 0x22ff5a, size: 0.12, life: 0.25 });
     }
   }
 

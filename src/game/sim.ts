@@ -714,7 +714,8 @@ function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
 }
 
 function laserHits(g: Game, p: Player, beam: boolean) {
-  const eyeY = p.y + 1.55;
+  // the laser comes out of the console Ben holds at chest height
+  const eyeY = p.y + 1.0;
   npcsInLine(g, p, eyeY, beam);
   for (const v of g.players) {
     if (!canHit(g, p, v)) continue;
