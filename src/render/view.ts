@@ -24,7 +24,7 @@ const Y_AXIS = new THREE.Vector3(0, 1, 0), Z_AXIS = new THREE.Vector3(0, 0, 1);
 interface Model {
   root: THREE.Object3D; mixer: THREE.AnimationMixer; clips: Map<string, THREE.AnimationClip>;
   action: THREE.AnimationAction | null; anim: string; stamp: number;
-  bones: Map<string, THREE.Bone>; skinMats: any[]; toonMats: THREE.ShaderMaterial[];
+  bones: Map<string, THREE.Bone>; skinMats: any[]; toonMats: THREE.ShaderMaterial[]; yaw: number; lastD: number; vd: number;
   flash: number; sq: number; sqv: number; lean: number; spin: number;
   clipT: number; shadow: THREE.Mesh; cz: number;
 }
@@ -199,7 +199,7 @@ export class View {
       shadow.renderOrder = 1;
       this.scene.add(shadow);
       m = { root, mixer: new THREE.AnimationMixer(root), clips: t.clips, action: null, anim: '', stamp: -1, bones, skinMats, toonMats,
-        flash: 0, sq: 1, sqv: 0, lean: 0, spin: 0, clipT: 0, shadow, cz: 0 };
+        flash: 0, sq: 1, sqv: 0, lean: 0, spin: 0, clipT: 0, shadow, cz: 0, yaw: 0, lastD: p.d, vd: 0 };
       this.scene.add(root);
       byChar.set(c, m);
     }
@@ -254,8 +254,10 @@ export class View {
     this.canvas.style.background = id === 'club' ? ClubFloor.sky : id === 'snow' ? SnowPark.sky : id === 'living' ? LivingRoom.sky : this.gardenSky;
   }
 
+  private in3d = false;
   update(snap: Snap | null, dt: number, localId: number) {
     this.quality(dt);
+    this.in3d = !!snap && snap.mode3d > 0;
     if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? [], snap?.npcs);
     if (this.snow?.group.visible) this.snow.update(dt, snap ? windTiming(snap.frame) : null, snap?.events ?? []);
     if (this.living?.group.visible) this.living.update(dt, snap ? lightsTiming(snap.frame) : null, snap?.events ?? []);
@@ -331,9 +333,15 @@ export class View {
     else if (p.st === 'launch') wantLean = Math.max(-0.5, Math.min(0.5, -p.vy * 0.025));
     else if (p.st === 'cling') wantLean = 0.35;
     m.lean += (wantLean - m.lean) * Math.min(1, dt * 9);
+    // in 3D, turn to face the way you're actually moving, into the arena or out of it too
+    if (dt > 0) { m.vd += ((p.d - m.lastD) / dt - m.vd) * Math.min(1, dt * 12); m.lastD = p.d; }
+    let wantYaw = 0;
+    if (this.in3d && (p.st === 'run' || p.st === 'air') && Math.hypot(p.vx, m.vd) > 1) wantYaw = Math.atan2(p.f * m.vd, p.f * p.vx);
+    m.yaw += (wantYaw - m.yaw) * Math.min(1, dt * 12);
     m.root.quaternion.setFromAxisAngle(Y_AXIS, Math.PI / 2);
     const tilt = new THREE.Quaternion().setFromAxisAngle(Z_AXIS, -m.lean * p.f);
     m.root.quaternion.premultiply(tilt);
+    if (Math.abs(m.yaw) > 0.001) m.root.quaternion.premultiply(new THREE.Quaternion().setFromAxisAngle(Y_AXIS, m.yaw));
 
     this.play(m, p);
     // run cycles keep pace with actual speed so feet don't slide

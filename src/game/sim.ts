@@ -142,8 +142,10 @@ function applyHit(g: Game, a: Player, v: Player, hit: HitInfo,
   }
   const dmg = hit.dmg * statScale.power(stats(a));
   v.health = Math.max(0, v.health - dmg);
-  a.meter = Math.min(100, a.meter + dmg * 1.2 * ULT_RATE[a.char]);
-  v.meter = Math.min(100, v.meter + dmg * 0.6 * ULT_RATE[v.char]);
+  // barely any charge while your ultimate is still going, so you can't chain them back to back
+  const ulting = (x: Player) => x.state === 'ult' || x.fx.rage > 0 || x.fx.mog > 0 || x.fx.theft > 0 || (x.char === 'devan' && g.mode3d > 0);
+  a.meter = Math.min(100, a.meter + dmg * 1.2 * ULT_RATE[a.char] * (ulting(a) ? 0.1 : 1));
+  v.meter = Math.min(100, v.meter + dmg * 0.6 * ULT_RATE[v.char] * (ulting(v) ? 0.1 : 1));
   v.lastHitBy = a.id; v.fx.still = 0;
   if (v.health <= 0) {
     knock(g, a, v, { ...hit, base: hit.base + 14 }, dirX, dirD, true);
