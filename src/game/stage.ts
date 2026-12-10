@@ -128,7 +128,7 @@ const CLUB: StageDef = {
 const SNOW: StageDef = {
   id: 'snow',
   name: 'Snowy Park',
-  ready: false,
+  ready: true,
   colour: '#8fd3ff',
   grounds: [
     { x0: -13, x1: -5.5, y: 0.25 },  // left bank
