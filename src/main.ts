@@ -511,9 +511,7 @@ function practicePick() {
     $('#back').onclick = () => modes();
     $('#go').onclick = () => {
       S.mode = 'practice'; S.localId = 0;
-      // ?debug&arena=club opens an arena that isn't finished yet, for testing
-      const q = new URLSearchParams(location.search), forced = q.has('debug') ? q.get('arena') as ArenaId | null : null;
-      const arena = forced && STAGES[forced] ? forced : pickArena(arenaChoice);
+      const arena = pickArena(arenaChoice);
       S.game = createGame([{ id: 0, name: S.name, char: mine, team: 0 }, { id: 1, name: 'Bot', char: bot, team: 1, bot: true }],
         { lives: 3, minutes: 10, friendlyFire: false, teams: false, practice: true, arena });
       startMatchView(arena);
