@@ -12,6 +12,11 @@ export interface DanceFloor { x0: number; x1: number; d0: number; d1: number; pe
 export type Surface = 'stone' | 'grass' | 'wood' | 'snow' | 'ice';
 /** Slippery ground: you speed up and slow down slowly while standing on it. */
 export interface Ice { x0: number; x1: number; d0: number; d1: number }
+/**
+ * Space behind the park you can only reach in 3D, through a gap in the back railings.
+ * gx0 to gx1 is the gap, d1 how far back you can go, x0 to x1 how far along, and the road dips a little.
+ */
+export interface Street { gx0: number; gx1: number; d1: number; x0: number; x1: number; road: [number, number]; roadY: number }
 /** Gusts of wind that blow everyone sideways for a few seconds, with a warning first. */
 export interface Wind { period: number; warn: number; dur: number; first: number; push: number }
 /**
@@ -36,6 +41,7 @@ export interface StageDef {
   npcs: NpcSpot[];
   ice?: Ice;
   wind?: Wind;
+  street?: Street;
   depth: { front: number; back: number };
   blast: { left: number; right: number; bottom: number; top: number };
   spawns: number[];
@@ -147,11 +153,18 @@ const SNOW: StageDef = {
     { x0: -0.3, x1: 1.1, d0: 3.4, d1: 4.8, top: 12 },     // the oak's trunk
     { x0: 7.0, x1: 11.4, d0: 0.45, d1: 3.4, top: 3.25 },   // kiosk
     { x0: 5.5, x1: 6.4, d0: 1.85, d1: 2.75, top: 2.1 },    // snowman
+    // out on the street, through the park gates
+    { x0: 4.02, x1: 4.58, d0: 9.62, d1: 10.18, top: 1.45 },  // post box
+    { x0: -7.8, x1: -7.2, d0: 10.0, d1: 10.6, top: 12 },     // street trees
+    { x0: 6.7, x1: 7.3, d0: 10.0, d1: 10.6, top: 12 },
+    { x0: -3.62, x1: -3.38, d0: 15.73, d1: 15.97, top: 5 },  // street lamps
+    { x0: 10.38, x1: 10.62, d0: 15.73, d1: 15.97, top: 5 },
   ],
   roofs: [],
   trampolines: [],
   npcs: [],
   ice: { x0: -4.5, x1: 4.5, d0: -3, d1: 4.6 },
+  street: { gx0: -1.55, gx1: 1.55, d1: 16.3, x0: -12.8, x1: 12.8, road: [11.4, 15.0], roadY: -0.12 },
   wind: { period: 24 * FPS, warn: Math.round(2.5 * FPS), dur: Math.round(4.5 * FPS), first: 20 * FPS, push: 2.4 },
   depth: { front: -3, back: 8.7 },
   blast: { left: -21, right: 21, bottom: -12, top: 17 },
@@ -201,6 +214,13 @@ export function windTiming(frame: number): { until: number; building: boolean; s
   const until = ph === 0 ? 0 : w.period - ph;
   const dir = blowing ? (cycle % 2 ? -1 : 1) : ((cycle + 1) % 2 ? -1 : 1);
   return { until, building: !blowing && until <= w.warn, strength, dir };
+}
+
+/** Is this depth out past the back railings, on the street? */
+export function onStreet(d: number): boolean { return !!STAGE.street && d > STAGE.depth.back + 0.3; }
+/** Ground height out on the street: the pavements are level, the road sits a little lower. */
+export function streetGround(d: number): number {
+  const s = STAGE.street!; return d > s.road[0] && d < s.road[1] ? s.roadY : 0;
 }
 
 /** Is this spot on the ice? */

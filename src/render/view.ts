@@ -11,7 +11,7 @@ import { buildDodo } from './dodo';
 import { ClubFloor } from './club';
 import { SnowPark } from './snow';
 import { ArenaId, danceTiming, windTiming } from '../game/stage';
-import { groundAt, roofAt } from '../game/stage';
+import { groundAt, roofAt, onStreet, streetGround } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
 const MOVE_ANIMS = /_(Idle|Run|Sprint|Fall|Jump|Land|RageIdle|MogIdle)$/;
@@ -607,8 +607,9 @@ export class View {
   private shadow(m: Model, p: PSnap, cur: THREE.Vector3, in3d: boolean) {
     const d = -cur.z;
     let sy = -Infinity;
-    const gy = groundAt(cur.x);
-    if (gy !== null && cur.y >= gy - 0.3 && (!in3d || (d >= STAGE.depth.front && d <= STAGE.depth.back + 0.5))) sy = gy;
+    const out = in3d && onStreet(d);
+    const gy = out ? streetGround(d) : groundAt(cur.x);
+    if (gy !== null && cur.y >= gy - 0.3 && (out || !in3d || (d >= STAGE.depth.front && d <= STAGE.depth.back + 0.5))) sy = gy;
     for (const pl of STAGE.platforms) if (!(pl.only3d && !in3d) && cur.x >= pl.x0 && cur.x <= pl.x1 && cur.y >= pl.y - 0.05 && pl.y > sy && (!in3d || (d >= pl.d0 && d <= pl.d1))) sy = pl.y;
     if (in3d) { const ry = roofAt(cur.x, d); if (ry !== null && cur.y >= ry - 0.1 && ry > sy) sy = ry; }
     for (const t of STAGE.trampolines) if (Math.abs(cur.x - t.x) < t.r * 0.85 && cur.y >= t.top - 0.1 && t.top > sy) sy = t.top - 0.06;

@@ -1,5 +1,5 @@
 import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
-import { STAGE, STAGES, groundAt, roofAt, setStage, danceTiming, windTiming, onIce, ArenaId } from './stage';
+import { STAGE, STAGES, groundAt, roofAt, setStage, danceTiming, windTiming, onIce, onStreet, streetGround, ArenaId } from './stage';
 
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
@@ -621,18 +621,23 @@ function collide3d(p: Player, py = -Infinity) {
       if (i === 0) p.x = w.x0; else if (i === 1) p.x = w.x1; else if (i === 2) p.d = w.d0; else p.d = w.d1;
     }
   }
-  if (p.d > STAGE.depth.back) p.d = STAGE.depth.back;
+  const back = STAGE.depth.back, st = STAGE.street;
+  if (!st) { if (p.d > back) p.d = back; return; }
+  // the back railings: a thin wall you can only pass through at the open gates
+  if (p.d > back && p.d < back + 0.3 && (p.x < st.gx0 || p.x > st.gx1)) p.d = p.d - back < 0.15 ? back : back + 0.3;
+  if (p.d > back) { p.d = Math.min(p.d, st.d1); p.x = Math.max(st.x0, Math.min(st.x1, p.x)); }
 }
 
 function land(g: Game, p: Player, px: number, py: number) {
   const wasGrounded = p.grounded, fallV = p.vy;
   if (bounce(g, p, py, wasGrounded)) return;
   p.grounded = false; p.onPlatform = false;
-  const onDepth = g.mode3d <= 0 || (p.d >= STAGE.depth.front && p.d <= STAGE.depth.back + 0.5);
-  const gy = groundAt(p.x);
+  const outside = g.mode3d > 0 && onStreet(p.d);
+  const onDepth = outside || g.mode3d <= 0 || (p.d >= STAGE.depth.front && p.d <= STAGE.depth.back + 0.5);
+  const gy = outside ? streetGround(p.d) : groundAt(p.x);
   if (gy !== null && onDepth) {
-    if (p.y <= gy && py >= gy - 0.3 && p.vy <= 0) { p.y = gy; p.vy = 0; p.grounded = true; }
-    else if (p.y < gy - 0.3 && p.y > -3.2) {
+    if (p.y <= gy && py >= gy - 0.4 && p.vy <= 0) { p.y = gy; p.vy = 0; p.grounded = true; }
+    else if (!outside && p.y < gy - 0.3 && p.y > -3.2) {
       // inside the soil block from the side: push back out of the cut edge
       const pgy = groundAt(px);
       if (pgy === null || py < gy - 0.3) {
