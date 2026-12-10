@@ -8,14 +8,14 @@ import { TEX } from './fx';
 // round their head, then walk back to their spot rubbing their head.
 
 type Rgb = [number, number, number];
-export type HairStyle = 'long' | 'bun' | 'pony' | 'short';
+export type HairStyle = 'long' | 'bun' | 'pony' | 'short' | 'beanie';
 export type Bottom = 'dress' | 'skirt' | 'trousers';
-export type Dance = 'wave' | 'sway' | 'groove' | 'dj';
+export type Dance = 'wave' | 'sway' | 'groove' | 'dj' | 'vendor';
 
 export interface NpcSpec {
   skin: Rgb; hair: Rgb; hairStyle: HairStyle;
   top: Rgb; bottom: Rgb; bottomStyle: Bottom; shoes: Rgb;
-  headphones?: boolean; dance: Dance; phase?: number;
+  headphones?: boolean; dance: Dance; phase?: number; hat?: Rgb; scarf?: Rgb;
 }
 
 const mats = new Map<string, THREE.Material>();
@@ -96,6 +96,10 @@ export class Npc {
     }
     const mouth = part(new THREE.TorusGeometry(0.035, 0.008, 4, 10, Math.PI), ink, false);
     mouth.rotation.z = Math.PI; mouth.position.set(0, 0.17, 0.262); this.head.add(mouth);
+    if (s.scarf) {
+      const sc = part(new THREE.TorusGeometry(0.16, 0.06, 8, 16), s.scarf); sc.rotation.x = Math.PI / 2; sc.position.y = 0.44; this.torso.add(sc);
+      const end = part(new THREE.BoxGeometry(0.1, 0.24, 0.04), s.scarf); end.position.set(0.08, 0.3, 0.15); end.rotation.z = 0.15; this.torso.add(end);
+    }
     if (s.headphones) {
       const band = part(new THREE.TorusGeometry(0.29, 0.025, 6, 20, Math.PI), [0.08, 0.08, 0.1]);
       band.position.y = 0.27; this.head.add(band);
@@ -143,6 +147,13 @@ export class Npc {
       back.scale.z = 0.55; back.position.set(0, 0.08, -0.12); this.head.add(back);
     } else if (s.hairStyle === 'bun') {
       const bun = part(new THREE.SphereGeometry(0.11, 12, 10), s.hair); bun.position.set(0, 0.56, -0.08); this.head.add(bun);
+    } else if (s.hairStyle === 'beanie') {
+      // a woolly hat pulled down over the hair, with a folded brim and a bobble
+      const c = s.hat ?? [0.6, 0.1, 0.1];
+      const hat = part(new THREE.SphereGeometry(0.305, 20, 12, 0, Math.PI * 2, 0, Math.PI * 0.5), c);
+      hat.position.set(0, 0.31, -0.01); this.head.add(hat);
+      const brim = part(new THREE.CylinderGeometry(0.31, 0.31, 0.09, 20), c); brim.position.set(0, 0.33, -0.01); this.head.add(brim);
+      const bob = part(new THREE.SphereGeometry(0.08, 10, 8), [0.92, 0.92, 0.95]); bob.position.set(0, 0.64, -0.01); this.head.add(bob);
     } else if (s.hairStyle === 'pony') {
       const tail = part(new THREE.CapsuleGeometry(0.07, 0.3, 6, 10), s.hair);
       tail.position.set(0, 0.2, -0.3); tail.rotation.x = 0.35; this.head.add(tail);
@@ -189,6 +200,13 @@ export class Npc {
         this.hips.rotation.y = -Math.sin(ph / 2) * 0.15;
         break;
       }
+      case 'vendor': { // holding a mug, giving a wave every few bars
+        this.torso.rotation.z = Math.sin(ph / 4) * 0.06;
+        this.armA.rotation.set(-1.0, 0, -0.25); this.foreA.rotation.x = -1.5;
+        if ((b % 16) < 3) { this.armB.rotation.set(0, 0, 2.6); this.foreB.rotation.z = 0.3 + Math.sin(ph * 2) * 0.45; }
+        else { this.armB.rotation.set(-0.8, 0, 0.3); this.foreB.rotation.x = -1.3; }
+        break;
+      }
       case 'dj': { // nodding along, one hand on the deck, one on the headphones, fist up after a drop
         this.head.rotation.x = 0.1 + bounce * 0.22;
         this.armA.rotation.set(-0.9, 0, -0.25); this.foreA.rotation.x = -0.8 + Math.sin(ph * 2) * 0.15; // scratching
@@ -198,7 +216,7 @@ export class Npc {
       }
     }
     // the build up: everyone's arms go up in anticipation
-    if (building && this.spec.dance !== 'dj') {
+    if (building && this.spec.dance !== 'dj' && this.spec.dance !== 'vendor') {
       this.armA.rotation.set(0, 0, -2.8); this.armB.rotation.set(0, 0, 2.8);
       this.foreA.rotation.set(0, 0, 0); this.foreB.rotation.set(0, 0, 0);
     }

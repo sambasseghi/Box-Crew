@@ -49,6 +49,19 @@ const R: Record<string, Recipe> = {
   stepStone: ({ t, pan, p, v }) => { E.noise({ t, pan, f: 2600 * p, q: 2, dur: 0.03, vol: 0.05 * v }); E.osc({ t, pan, f: 240 * p, dur: 0.03, vol: 0.03 * v }); },
   stepGrass: ({ t, pan, p, v }) => E.noise({ t, pan, type: 'lowpass', f: 1400 * p, f2: 400, dur: 0.07, vol: 0.07 * v }),
   stepWood: ({ t, pan, p, v }) => { E.osc({ t, pan, f: 190 * p, f2: 140 * p, dur: 0.06, vol: 0.08 * v }); E.noise({ t, pan, f: 900 * p, q: 2, dur: 0.03, vol: 0.04 * v }); },
+  // snow crunches, ice gives a light skittery tick
+  stepSnow: ({ t, pan, p, v }) => { E.noise({ t, pan, f: 1100 * p, q: 1.2, dur: 0.09, vol: 0.075 * v, trem: [60, 0.7] }); E.noise({ t: t + 0.02, pan, type: 'lowpass', f: 700 * p, dur: 0.06, vol: 0.05 * v }); },
+  stepIce: ({ t, pan, p, v }) => { E.noise({ t, pan, type: 'highpass', f: 4200 * p, dur: 0.05, vol: 0.04 * v }); E.osc({ t, pan, type: 'triangle', f: 1300 * p, f2: 1100 * p, dur: 0.03, vol: 0.02 * v }); },
+  // the wind picking up before a gust, then the gust itself
+  gustWarn: ({ t, v }) => {
+    E.noise({ t, f: 400, f2: 1600, q: 3, dur: 2.6, vol: 0.12 * v, a: 2.0, verb: 0.3 });
+    E.osc({ t, f: 700, f2: 1500, dur: 2.6, vol: 0.025 * v, a: 2.2, vib: [5, 40] });
+  },
+  gust: ({ t, v, pan }) => {
+    E.noise({ t, pan, f: 900, f2: 350, q: 0.8, dur: 4.6, vol: 0.26 * v, a: 0.25, trem: [3, 0.35], verb: 0.25 });
+    E.noise({ t, pan, type: 'highpass', f: 2500, dur: 4.4, vol: 0.06 * v, a: 0.4, trem: [7, 0.5] });
+    E.osc({ t, f: 520, f2: 380, dur: 4.4, vol: 0.022 * v, a: 0.5, vib: [4, 60] });
+  },
   bounce: ({ t, pan, v }) => {
     E.osc({ t, pan, f: 140, f2: 520, slide: 0.28, dur: 0.4, vol: 0.32 * v, vib: [22, 30] });
     E.osc({ t, pan, type: 'triangle', f: 280, f2: 1000, slide: 0.25, dur: 0.3, vol: 0.08 * v });

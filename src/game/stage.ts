@@ -9,7 +9,11 @@ export interface Roof { x0: number; x1: number; d0: number; d1: number; ridgeX: 
 export interface Trampoline { x: number; d: number; r: number; top: number }
 /** A dance floor that throws everyone standing on it into the air when the beat drops. */
 export interface DanceFloor { x0: number; x1: number; d0: number; d1: number; period: number; warn: number; first: number; launchV: number }
-export type Surface = 'stone' | 'grass' | 'wood';
+export type Surface = 'stone' | 'grass' | 'wood' | 'snow' | 'ice';
+/** Slippery ground: you speed up and slow down slowly while standing on it. */
+export interface Ice { x0: number; x1: number; d0: number; d1: number }
+/** Gusts of wind that blow everyone sideways for a few seconds, with a warning first. */
+export interface Wind { period: number; warn: number; dur: number; first: number; push: number }
 /**
  * Where a background person stands. They are scenery in 2D, but while the arena is 3D
  * they are solid and can be knocked about, then walk back here.
@@ -30,6 +34,8 @@ export interface StageDef {
   trampolines: Trampoline[];
   dance?: DanceFloor;
   npcs: NpcSpot[];
+  ice?: Ice;
+  wind?: Wind;
   depth: { front: number; back: number };
   blast: { left: number; right: number; bottom: number; top: number };
   spawns: number[];
@@ -37,7 +43,7 @@ export interface StageDef {
   surface: (x: number, y: number) => Surface;
 }
 
-export type ArenaId = 'garden' | 'club';
+export type ArenaId = 'garden' | 'club' | 'snow';
 
 const FPS = 60;
 
@@ -117,7 +123,44 @@ const CLUB: StageDef = {
   surface: (x, y) => (y > 0.5 ? 'wood' : 'stone'),
 };
 
-export const STAGES: Record<ArenaId, StageDef> = { garden: GARDEN, club: CLUB };
+// The Snowy Park: a bandstand on the left bank, a frozen pond in the middle under the old oak's
+// long branch, and the hot chocolate kiosk on the right bank. Gusts of wind blow across now and then.
+const SNOW: StageDef = {
+  id: 'snow',
+  name: 'Snowy Park',
+  ready: false,
+  colour: '#8fd3ff',
+  grounds: [
+    { x0: -13, x1: -5.5, y: 0.25 },  // left bank
+    { x0: -5.5, x1: 5.5, y: 0 },     // round the pond, and the ice itself
+    { x0: 5.5, x1: 13, y: 0.25 },    // right bank
+  ],
+  platforms: [
+    { x0: -12.2, x1: -6.8, y: 0.95, d0: -0.05, d1: 5.6 },  // bandstand floor
+    { x0: -12.6, x1: -6.4, y: 4.6, d0: -0.2, d1: 5.8 },    // bandstand roof
+    { x0: -2.9, x1: 2.9, y: 5.85, d0: -0.1, d1: 0.8 },     // the oak's long branch over the pond
+    { x0: 7.8, x1: 10.6, y: 1.37, d0: -0.05, d1: 0.65 },   // kiosk counter
+    { x0: 6.8, x1: 11.6, y: 3.3, d0: -0.05, d1: 3.65 },    // kiosk roof
+  ],
+  walls3d: [
+    { x0: -12.2, x1: -6.8, d0: 0.05, d1: 5.55, top: 0.9 }, // bandstand's brick base
+    { x0: -0.3, x1: 1.1, d0: 3.4, d1: 4.8, top: 12 },     // the oak's trunk
+    { x0: 7.0, x1: 11.4, d0: 0.45, d1: 3.4, top: 3.25 },   // kiosk
+    { x0: 5.5, x1: 6.4, d0: 1.85, d1: 2.75, top: 2.1 },    // snowman
+  ],
+  roofs: [],
+  trampolines: [],
+  npcs: [],
+  ice: { x0: -4.5, x1: 4.5, d0: -3, d1: 4.6 },
+  wind: { period: 24 * FPS, warn: Math.round(2.5 * FPS), dur: Math.round(4.5 * FPS), first: 20 * FPS, push: 2.4 },
+  depth: { front: -3, back: 8.7 },
+  blast: { left: -21, right: 21, bottom: -12, top: 17 },
+  spawns: [-8, 8.8, -3, 3, 0],
+  respawn: { x: 0, y: 9 },
+  surface: (x, y) => (y > 3.2 ? 'snow' : y > 0.6 ? 'wood' : Math.abs(x) < 4.5 ? 'ice' : 'snow'),
+};
+
+export const STAGES: Record<ArenaId, StageDef> = { garden: GARDEN, club: CLUB, snow: SNOW };
 export const ARENA_IDS = Object.keys(STAGES) as ArenaId[];
 /** Arenas players can pick right now. */
 export const readyArenas = () => ARENA_IDS.filter(id => STAGES[id].ready);
@@ -142,6 +185,28 @@ export function groundAt(x: number): number | null {
 export function roofAt(x: number, d: number): number | null {
   for (const r of STAGE.roofs) if (x >= r.x0 && x <= r.x1 && d >= r.d0 && d <= r.d1) return r.top - r.slope * Math.abs(x - r.ridgeX);
   return null;
+}
+
+/**
+ * Where the wind is up to. strength ramps 0 to 1 while a gust blows, dir is which way it blows,
+ * until counts frames to the next gust and building is the warning before it.
+ */
+export function windTiming(frame: number): { until: number; building: boolean; strength: number; dir: number } | null {
+  const w = STAGE.wind; if (!w) return null;
+  const t = frame - w.first;
+  if (t < 0) return { until: -t, building: -t <= w.warn, strength: 0, dir: 1 };
+  const cycle = Math.floor(t / w.period), ph = t % w.period;
+  const blowing = ph < w.dur;
+  const strength = blowing ? Math.min(1, ph / 30, (w.dur - ph) / 45) : 0;
+  const until = ph === 0 ? 0 : w.period - ph;
+  const dir = blowing ? (cycle % 2 ? -1 : 1) : ((cycle + 1) % 2 ? -1 : 1);
+  return { until, building: !blowing && until <= w.warn, strength, dir };
+}
+
+/** Is this spot on the ice? */
+export function onIce(x: number, y: number, d: number, in3d: boolean): boolean {
+  const i = STAGE.ice; if (!i) return false;
+  return y < 0.05 && x > i.x0 && x < i.x1 && (!in3d || (d > i.d0 && d < i.d1));
 }
 
 /** Where a dance floor's beat drop is up to: frames until the next drop, given the match frame. */

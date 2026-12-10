@@ -15,6 +15,7 @@ const CH: Record<string, number[]> = {
   Cmaj7: [48, 52, 55, 59], Am7: [45, 48, 52, 55], Dm7: [50, 53, 57, 60], G7: [43, 47, 50, 53],
   Em7: [40, 43, 47, 50], Fmaj7: [41, 45, 48, 52], G: [43, 47, 50, 55],
   Am: [45, 48, 52], F: [41, 45, 48], E: [40, 44, 47], Em: [40, 43, 47], C: [48, 52, 55],
+  Dm: [50, 53, 57], Bb: [46, 50, 53], Gm: [43, 46, 50], A: [45, 49, 52],
 };
 
 // ---------------------------------------------------------------- drums
@@ -171,7 +172,71 @@ const nightShift: Song = {
   },
 };
 
-const SONGS = { lobby: patio, match: brawl, club: nightShift };
+// ---------------------------------------------------------------- Frostbite (the Snowy Park)
+const FROST_A = ['Dm', 'Bb', 'C', 'A', 'Dm', 'Bb', 'Gm', 'A'];
+const FROST_B = ['Bb', 'C', 'Dm', 'Dm', 'Bb', 'C', 'A', 'A'];
+const FROST_HOOK: Note[][] = [
+  [[0, 74, 2], [2, 77, 2], [4, 81, 4], [8, 79, 2], [10, 77, 2], [12, 76, 2], [14, 77, 2]],
+  [[0, 74, 4], [4, 70, 2], [6, 74, 2], [8, 77, 6], [14, 74, 2]],
+  [[0, 76, 2], [2, 79, 2], [4, 84, 4], [8, 82, 2], [10, 81, 2], [12, 79, 2], [14, 76, 2]],
+  [[0, 73, 4], [4, 76, 2], [6, 79, 2], [8, 81, 8]],
+  [[0, 74, 2], [2, 77, 2], [4, 81, 4], [8, 79, 2], [10, 77, 2], [12, 76, 2], [14, 77, 2]],
+  [[0, 82, 4], [4, 81, 2], [6, 79, 2], [8, 77, 4], [12, 74, 4]],
+  [[0, 79, 2], [2, 77, 2], [4, 74, 2], [6, 70, 2], [8, 74, 4], [12, 76, 4]],
+  [[0, 73, 2], [2, 76, 2], [4, 81, 4], [8, 85, 8]],
+];
+// sleigh bells: a bright rattle with a few little metal pings in it
+const jingle = (t: number, out: AudioNode, v = 1) => {
+  E.noise({ t, type: 'highpass', f: 7000, dur: 0.07, vol: 0.05 * v, trem: [45, 0.8], dest: out });
+  for (const f of [2700, 3400, 4300]) E.osc({ t: t + Math.random() * 0.012, f: f * (0.98 + Math.random() * 0.04), dur: 0.05, vol: 0.006 * v, dest: out });
+};
+// glockenspiel: a pure tone with a quick bright ping on top
+const glock = (t: number, m: number, out: AudioNode, v = 1) => {
+  E.osc({ t, f: mtof(m), dur: 0.7, vol: 0.055 * v, dest: out, verb: 0.35 });
+  E.osc({ t, f: mtof(m) * 4.07, dur: 0.1, vol: 0.012 * v, dest: out });
+  E.osc({ t, type: 'triangle', f: mtof(m + 12), dur: 0.22, vol: 0.016 * v, dest: out });
+};
+const frostbite: Song = {
+  bpm: 152, swing: 0, bars: 32,
+  step(bar, s, t, out, intensity, sl) {
+    const sec = Math.floor(bar / 8) % 4; // verse, chorus, verse, chorus with everything
+    const b = bar % 8;
+    const chorus = sec % 2 === 1;
+    const ch = CH[(chorus ? FROST_B : FROST_A)[b]];
+    const hot = intensity > 0 || sec === 3;
+    // drums: a bouncy beat, kick doubled up in the chorus
+    if (s === 0 || s === 8 || (chorus && s === 10) || (hot && s === 3)) kick(t, out, 1);
+    const fill = b === 7 && s >= 12;
+    if (fill) snare(t, out, 0.5 + (s - 12) * 0.15);
+    else if (s === 4 || s === 12) snare(t, out, 1);
+    // sleigh bells on the eighths, louder on the off beats
+    if (s % 2 === 0) jingle(t, out, s % 4 === 2 ? 1 : 0.55);
+    if (hot && s % 2 === 1) hat(t, out, 0.5);
+    if (b === 0 && s === 0 && bar > 0) E.noise({ t, type: 'highpass', f: 5000, dur: 1.4, vol: 0.08, dest: out });
+    // plucky bass: root, a bounce up the octave, and the fifth
+    if (s === 0 || s === 6 || s === 8 || s === 14 || (hot && s === 11)) {
+      const m = ch[0] - 12 + (s === 6 || s === 14 ? 12 : 0) + (s === 11 ? 7 : 0);
+      E.osc({ t, type: 'triangle', f: mtof(m), dur: sl * 2.2, vol: 0.2, dest: out });
+      E.osc({ t, type: 'sawtooth', f: mtof(m), dur: sl * 1.2, vol: 0.05, lp: 700, dest: out });
+    }
+    // the glockenspiel hook in the verses
+    if (!chorus) for (const [st, m, len] of FROST_HOOK[b]) if (st === s) {
+      glock(t, m, out);
+      if (hot) E.osc({ t, type: 'square', f: mtof(m - 12), dur: sl * len, vol: 0.025, lp: 2400, hold: sl * len * 0.6, dest: out });
+    }
+    // chorus: warm string pad, brass stabs and bells running up the chord
+    if (chorus) {
+      if (s === 0) for (const m of ch) E.osc({ t, type: 'sawtooth', f: mtof(m + 12), dur: sl * 16, vol: 0.014, a: sl * 3, lp: 1500, detune: m % 2 ? 7 : -7, dest: out, pan: m % 2 ? 0.3 : -0.3, verb: 0.3 });
+      if (s === 0 || s === 6 || s === 12) for (const m of ch) E.osc({ t, type: 'sawtooth', f: mtof(m + 12), dur: sl * 1.6, vol: 0.03, lp: 2200, detune: 6, dest: out, verb: 0.2 });
+      const run = [...ch.map(m => m + 24), ...ch.map(m => m + 36)];
+      if (s % 2 === 0) glock(t, run[(s / 2) % run.length], out, 0.7);
+    }
+    // a soft chime at the end of each section
+    if (b === 7 && s === 8) glock(t, ch[0] + 36, out, 0.8);
+  },
+};
+
+const SONGS = { lobby: patio, match: brawl, club: nightShift, snow: frostbite };
 export type SongName = keyof typeof SONGS;
 
 class Music {

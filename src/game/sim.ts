@@ -1,5 +1,5 @@
 import { CHARS, CharId, CHAR_IDS, statScale, Move, Hit, DODGE_ANIM, Stats } from './defs';
-import { STAGE, groundAt, roofAt, setStage, danceTiming, ArenaId } from './stage';
+import { STAGE, STAGES, groundAt, roofAt, setStage, danceTiming, windTiming, onIce, ArenaId } from './stage';
 
 export const B = { LEFT: 1, RIGHT: 2, UP: 4, DOWN: 8, LIGHT: 16, HEAVY: 32, SPECIAL: 64, ULT: 128, DODGE: 256, JUMP: 512 };
 
@@ -28,7 +28,7 @@ export interface Player {
 
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean; arena?: string }
 
-export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop';
+export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop' | 'gustwarn' | 'gust';
 export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage'; d?: number; npc?: number }
 
 /** A background person. st: 0 at home, 1 knocked about, 2 walking back home. seq goes up on every hit. */
@@ -58,7 +58,7 @@ function newFx(): Fx {
 
 export function createGame(entries: { id: number; name: string; char: CharId; team: number; bot?: boolean }[], settings: Settings): Game {
   // the arena must already be a real one; the host turns "random" into one before this
-  const arena = (settings.arena === 'club' ? 'club' : 'garden') as ArenaId;
+  const arena = (settings.arena && settings.arena in STAGES ? settings.arena : 'garden') as ArenaId;
   setStage(arena);
   const players: Player[] = entries.map((e, i) => ({
     id: e.id, name: e.name, char: e.char, team: e.team, bot: !!e.bot,
@@ -427,6 +427,12 @@ function toFree(p: Player) {
 
 // ---------------------------------------------------------------- per player step
 
+/** The wind's sideways push right now, in metres a second, or 0 when it is calm. */
+function windNow(g: Game): number {
+  const w = windTiming(g.frame); if (!w || !STAGE.wind) return 0;
+  return w.strength * w.dir * STAGE.wind.push;
+}
+
 function stepPlayer(g: Game, p: Player) {
   const inp = p.input;
   let pr = (inp & ~p.prev) | p.buf;
@@ -471,6 +477,7 @@ function stepPlayer(g: Game, p: Player) {
   if (jumpPressed) p.jumpBuf = 7; else if (p.jumpBuf > 0) p.jumpBuf--;
   if (p.grounded) p.coyote = 6; else if (p.coyote > 0) p.coyote--;
   const dirD = in3d ? (((inp & B.UP) ? 1 : 0) - ((inp & B.DOWN) ? 1 : 0)) : 0;
+  const slick = p.grounded && !p.onPlatform && onIce(p.x, p.y, p.d, in3d);
 
   if (p.state === 'respawn') {
     p.vy = 0; p.vx = dirX * 3;
@@ -505,7 +512,7 @@ function stepPlayer(g: Game, p: Player) {
       const m: Move = (def as any)[p.move];
       const f = p.t * atkSpd;
       if (m.dash && f >= m.dash.from && f <= m.dash.to) p.vx = p.facing * m.dash.speed;
-      else if (p.grounded) p.vx *= 0.75;
+      else if (p.grounded) p.vx *= slick ? 0.95 : 0.75;
       for (const h of m.hits) if (f >= h.start && f <= h.end) boxHit(g, p, h);
       if (c === 'praneel' && p.move === 'heavy' && Math.floor(f) === 48) {
         // Thousand Cuts: the damage lands once the swords click back in
@@ -534,18 +541,22 @@ function stepPlayer(g: Game, p: Player) {
       break;
     }
     case 'hitstun': case 'launch': case 'stunned':
-      if (p.state === 'launch') { p.vx *= 0.985; } else if (p.grounded) p.vx *= 0.85;
+      if (p.state === 'launch') { p.vx *= 0.985; } else if (p.grounded) p.vx *= slick ? 0.97 : 0.85;
       if (--p.stunLeft <= 0) toFree(p);
       break;
   }
 
   // ---- movement
   const control = p.state === 'idle' || p.state === 'run' || p.state === 'air' || p.state === 'land';
+  const wind = windNow(g);
   if (control) {
-    const target = dirX * runSpeed(p);
+    // the wind shifts where you end up drifting to, a bit more in the air
+    const target = dirX * runSpeed(p) + wind * (p.grounded ? 0.85 : 1.35);
     const turning = p.grounded && dirX !== 0 && Math.sign(p.vx) === -dirX;
-    p.vx += (target - p.vx) * (p.grounded ? (turning ? 0.45 : 0.3) : 0.09 * statScale.air(stats(p)) / 0.9);
-    if (in3d) p.vd += (dirD * runSpeed(p) * 0.8 - p.vd) * (p.grounded ? 0.3 : 0.1);
+    // on the ice you get going slowly and slide when you stop
+    const grip = slick ? (turning ? 0.06 : 0.035) : (turning ? 0.45 : 0.3);
+    p.vx += (target - p.vx) * (p.grounded ? grip : 0.09 * statScale.air(stats(p)) / 0.9);
+    if (in3d) p.vd += (dirD * runSpeed(p) * 0.8 - p.vd) * (p.grounded ? (slick ? 0.035 : 0.3) : 0.1);
     if (dirX !== 0) p.facing = dirX;
     if (c === 'dixon' && p.grounded && dirX !== 0 && Math.abs(p.vx) > 4) fx.sprint = Math.min(160, fx.sprint + 1); else if (c === 'dixon' && dirX === 0) fx.sprint = 0;
     const groundJump = p.grounded || (p.coyote > 0 && p.jumps === def.jumps && p.vy <= 0);
@@ -563,7 +574,11 @@ function stepPlayer(g: Game, p: Player) {
       else if (!p.grounded && p.vy < 6) p.vy = Math.min(p.vy, -15);
     }
     if (p.grounded) setState2(p, Math.abs(p.vx) > 0.6 && dirX !== 0 ? 'run' : (p.state === 'land' && p.t < 8 ? 'land' : 'idle'));
-  } else if (in3d && p.grounded) p.vd *= 0.8;
+  } else {
+    if (in3d && p.grounded) p.vd *= slick ? 0.97 : 0.8;
+    // mid attack or knocked about: the wind still nudges you along
+    if (wind && p.state !== 'cling' && p.state !== 'respawn') p.x += wind * 0.5 / FPS;
+  }
   if (!in3d) { p.vd = 0; p.d *= 0.85; if (Math.abs(p.d) < 0.01) p.d = 0; }
   if (fx.swim > 0) fx.swim--;
 
@@ -740,6 +755,7 @@ export function step(g: Game, inputs: Record<number, number>) {
   for (const p of g.players) { p.prev = p.input; p.input = inputs[p.id] ?? 0; }
   for (const p of g.players) if (!p.out) stepPlayer(g, p);
   danceFloor(g);
+  windEvents(g);
   stepNpcs(g);
   for (const p of g.players) pickAnim(g, p);
   if (g.mode3d > 0) g.mode3d--;
@@ -767,6 +783,13 @@ function danceFloor(g: Game) {
     n++;
   }
   g.events.push({ k: 'drop', x: (d.x0 + d.x1) / 2, y: 0, n });
+}
+
+// The Snowy Park's wind: a warning as it picks up, then the gust itself.
+function windEvents(g: Game) {
+  const w = windTiming(g.frame); if (!w || !STAGE.wind) return;
+  if (w.building && w.until === STAGE.wind.warn) g.events.push({ k: 'gustwarn', x: 0, y: 0, n: w.dir });
+  if (w.until === 0 && g.frame >= STAGE.wind.first) g.events.push({ k: 'gust', x: 0, y: 0, n: w.dir });
 }
 
 function sideOf(g: Game, p: Player) { return g.settings.teams ? 'team' + p.team : 'p' + p.id; }

@@ -86,6 +86,8 @@ export class SoundDirector {
       case 'grab': sfx('grab', { x }); sfx('slide', { x, delay: 0.05 }); break;
       case 'buildup': sfx('riser'); music.build(3); break;
       case 'drop': sfx('drop'); music.drop(); break;
+      case 'gustwarn': sfx('gustWarn'); break;
+      case 'gust': sfx('gust', { x: -(e.n ?? 1) * 6 }); break;
       case 'bounce': if (e.n === 3) { sfx('floorLaunch', { x, v: 0.8 }); break; }
         sfx(e.n === 0 ? 'bounceSoft' : e.n === 2 ? 'bellyBoing' : 'bounce', { x }); break;
     }
@@ -126,7 +128,8 @@ export class SoundDirector {
       const gap = Math.max(0.17, Math.min(0.38, 1.9 / Math.max(1, speed)));
       const t = (this.stepT.get(p.id) ?? gap) + dt;
       if (t >= gap) {
-        const surface = p.y > 2 ? 'stepWood' : x < STAGE.grounds[1].x0 ? 'stepStone' : x > STAGE.grounds[1].x1 ? 'stepWood' : 'stepGrass';
+        const kind = STAGE.surface(x, p.y);
+        const surface = 'step' + kind[0].toUpperCase() + kind.slice(1);
         const quiet = p.eff === 'praneel' ? 0.15 : p.eff === 'devan' ? 1.4 : 1;
         sfx(surface, { x, v: quiet * (p.id === localId ? 1 : 0.6), p: p.eff === 'devan' ? 0.7 : p.eff === 'dixon' ? 1.2 : 1 });
         this.stepT.set(p.id, 0);

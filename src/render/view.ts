@@ -9,7 +9,8 @@ import { engine } from '../audio/engine';
 import { Effects, TEX } from './fx';
 import { buildDodo } from './dodo';
 import { ClubFloor } from './club';
-import { ArenaId, danceTiming } from '../game/stage';
+import { SnowPark } from './snow';
+import { ArenaId, danceTiming, windTiming } from '../game/stage';
 import { groundAt, roofAt } from '../game/stage';
 
 const LOOPS = /(Idle|Run|Sprint|Fall|Tumble|Stunned|MogIdle|RageIdle|Swim|BeamHold|HaymakerCharge)$/;
@@ -51,6 +52,7 @@ export class View {
   private gardenGroup = new THREE.Group();
   private gardenSky = '';
   private club: ClubFloor | null = null;
+  private snow: SnowPark | null = null;
   arena: ArenaId = 'garden';
 
   constructor(public canvas: HTMLCanvasElement, public assets: Assets) {
@@ -202,12 +204,18 @@ export class View {
       // the room model loads the first time the club is played; the blockout shows until then
       loadArenaModel('club').then(m => club.setModel(m)).catch(e => console.warn('club model', e));
     }
+    if (id === 'snow' && !this.snow) {
+      const snow = new SnowPark(); this.snow = snow; this.scene.add(snow.group);
+      loadArenaModel('snow').then(m => snow.setModel(m)).catch(e => console.warn('snow model', e));
+    }
     if (this.club) this.club.group.visible = id === 'club';
-    this.canvas.style.background = id === 'club' ? ClubFloor.sky : this.gardenSky;
+    if (this.snow) this.snow.group.visible = id === 'snow';
+    this.canvas.style.background = id === 'club' ? ClubFloor.sky : id === 'snow' ? SnowPark.sky : this.gardenSky;
   }
 
   update(snap: Snap | null, dt: number, localId: number) {
     if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? [], snap?.npcs);
+    if (this.snow?.group.visible) this.snow.update(dt, snap ? windTiming(snap.frame) : null, snap?.events ?? []);
     if (!snap) {
       this.menuCamera(dt);
       this.stepTrampolines(dt);
