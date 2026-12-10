@@ -15,7 +15,8 @@ import { SoundDirector } from './audio/director';
 import { SnapBuffer, blendFrames } from './net/interp';
 import { STAGES, ArenaId, readyArenas, pickArena, setStage } from './game/stage';
 import { settingsHtml, bindSettings } from './ui/settings';
-import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile } from './net/account';
+import { accountsEnabled, currentProfile, restore, signIn, signOut, signUp, recordMatch, refreshProfile, Profile, fighterXp, allXp, addGuestXp } from './net/account';
+import { levelOf, matchXp, progress, MAX_LEVEL } from './game/levels';
 
 const director = new SoundDirector();
 
@@ -161,6 +162,12 @@ function profileHtml(p: Profile): string {
     <h3>Favourite fighter</h3>
     ${favDef ? `<div class="fav" style="--pc:${favDef.colour}"><span class="lp-dot">${favDef.name[0]}</span><b>${favDef.name}</b><span>${fav![1]} matches</span></div>` : '<p class="note">Play an online match to find out.</p>'}
     <div class="fbars">${bars}</div>
+    <h3>Fighter levels</h3>
+    <div class="levels">${CHAR_IDS.map(c => {
+      const l = levelOf(p.xp?.[c] ?? 0);
+      return `<div class="lvrow" style="--pc:${CHARS[c].colour}">${face(c, 'lp-dot')}<b>${CHARS[c].name}</b><span class="lv-n">Lv ${l.level}${l.max ? ' MAX' : ''}</span>
+        <i class="lv-bar"><i style="width:${Math.round(progress(l) * 100)}%"></i></i><span class="lv-xp">${l.max ? 'Max level' : `${l.into} / ${l.need} XP`}</span></div>`;
+    }).join('')}</div>
     <p class="note">Playing since ${since}. Online matches count, practice doesn't.</p>`;
 }
 
@@ -212,12 +219,12 @@ async function hostRoom() {
   const code = makeCode();
   try { await net.open(code); } catch (e: any) { net.close(); return modes('Could not open a room. Check your internet and try again.'); }
   S.host = net; S.mode = 'host'; S.localId = 0;
-  S.lobby = { code, hostId: 0, settings: defaultSettings(), players: [{ id: 0, name: S.name, char: 'sam', team: 0, ready: true }] };
-  net.onHello = (id, name) => {
+  S.lobby = { code, hostId: 0, settings: defaultSettings(), players: [{ id: 0, name: S.name, char: 'sam', team: 0, ready: true, xp: allXp() }] };
+  net.onHello = (id, name, xp) => {
     if (!S.lobby || S.lobby.players.length >= 5 || S.inMatch) { net.send(id, { t: 'full' }); return; }
     const used = new Set(S.lobby.players.map(p => p.char));
     const char = CHAR_IDS.find(c => !used.has(c)) ?? 'sam';
-    S.lobby.players.push({ id, name: name.slice(0, 14), char, team: S.lobby.players.length % 2, ready: true });
+    S.lobby.players.push({ id, name: name.slice(0, 14), char, team: S.lobby.players.length % 2, ready: true, xp: cleanXp(xp) });
     pushLobby();
   };
   net.onLeave = id => {
@@ -234,6 +241,7 @@ async function hostRoom() {
     }
     else if (m.t === 'pick' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.char = m.char; pushLobby(); }
     else if (m.t === 'team' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.team = m.team; pushLobby(); }
+    else if (m.t === 'xp' && S.lobby) { const p = S.lobby.players.find(q => q.id === id); if (p) p.xp = cleanXp(m.xp); pushLobby(); }
   };
   lobbyScreen();
 }
@@ -259,11 +267,12 @@ async function joinRoom(code: string) {
       if (!S.snap || m.s.frame > S.snap.frame) S.snap = m.s;
       S.buf.push(m.s); S.pendingEvents.push(...m.s.events);
     }
-    else if (m.t === 'back') { endMatchView(); lobbyScreen(); }
+    // back in the lobby: tell the room your new levels (an account's XP may take a moment to come back)
+    else if (m.t === 'back') { endMatchView(); lobbyScreen(); setTimeout(() => S.client?.send({ t: 'xp', xp: allXp() }), 1200); }
     else if (m.t === 'full') { net.close(); modes('That room is full or already playing.'); }
   };
   net.onClose = () => { if (S.mode === 'client') { endMatchView(); S.client = null; modes('The host left the room.'); } };
-  try { await net.join(code, S.name); } catch (e: any) { net.close(); return modes('Could not find that room. Check the code and try again.'); }
+  try { await net.join(code, S.name, allXp()); } catch (e: any) { net.close(); return modes('Could not find that room. Check the code and try again.'); }
   S.client = net; S.mode = 'client';
 }
 
@@ -284,7 +293,7 @@ function lobbyScreen() {
           <div><h2>Room</h2><div class="code">${L.code}</div><p class="note">Share this code with your friends</p></div>
           <div class="players">${L.players.map(p => `
             <div class="lp" style="--pc:${CHARS[p.char].colour}">${face(p.char, 'lp-dot')}
-              <b>${esc(p.name)}</b><span>${CHARS[p.char].name}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
+              <b>${esc(p.name)}</b><span>${CHARS[p.char].name} · Lv ${levelOf(p.xp?.[p.char] ?? 0).level}${s.teams ? ' · Team ' + (p.team + 1) : ''}${p.id === L.hostId ? ' · host' : ''}</span></div>`).join('')}
           </div>
         </div>
         <h3>Arena</h3>
@@ -331,8 +340,19 @@ const charCard = (c: CharId, on: boolean) => {
   const st = d.stats;
   const bar = (n: string, v: number) => `<div class="stat"><span>${n}</span><i style="width:${v * 10}%"></i></div>`;
   return `<button class="char ${on ? 'on' : ''}" data-char="${c}" style="--pc:${d.colour}">
-    ${face(c, 'char-face')}<b>${d.name}</b>
+    ${face(c, 'char-face')}<b>${d.name}</b>${levelTag(c)}
     ${bar('Weight', st.weight)}${bar('Speed', st.speed)}${bar('Air', st.air)}${bar('Power', st.power)}${bar('Range', st.range)}</button>`;
+};
+// your level with a fighter, with a thin bar of how far through it you are
+const levelTag = (c: CharId) => {
+  const l = levelOf(fighterXp(c));
+  return `<span class="lv"><span class="lv-n">Lv ${l.level}${l.max ? ' MAX' : ''}</span><i class="lv-bar"><i style="width:${Math.round(progress(l) * 100)}%"></i></i></span>`;
+};
+// XP someone else sent: only whole numbers for real fighters, within sensible bounds
+const cleanXp = (xp?: Record<string, number>) => {
+  const out: Record<string, number> = {};
+  for (const c of CHAR_IDS) { const v = Number(xp?.[c]); if (Number.isFinite(v)) out[c] = Math.max(0, Math.min(1e6, Math.floor(v))); }
+  return out;
 };
 // each fighter's profile picture, drawn from their model when the game starts
 const face = (c: CharId, cls: string) => {
@@ -435,20 +455,36 @@ function endMatchView() {
 function showResults(snap: Snap) {
   if ($('.results')) return;
   const me = snap.players.find(p => p.id === S.localId);
-  if (me && currentProfile() && !snap.practice) {
+  let xpBox = '';
+  let levelled = false;
+  if (me && !snap.practice) {
     const won = snap.teams ? snap.winner === `Team ${me.team + 1}` : snap.winner === me.name;
-    recordMatch(won, me.kos, me.char);
+    const before = fighterXp(me.char), gain = matchXp(won, me.kos);
+    if (currentProfile()) recordMatch(won, me.kos, me.char); else addGuestXp(me.char, gain);
+    const a = levelOf(before), b = levelOf(before + gain);
+    levelled = b.level > a.level;
+    const parts = [`+60 played`, won ? '+40 win' : '', me.kos ? `+${Math.min(5, me.kos) * 10} KOs` : ''].filter(Boolean).join(' · ');
+    xpBox = `<div class="xpbox" style="--pc:${CHARS[me.char].colour}">
+      ${face(me.char, 'lp-dot')}
+      <div class="xp-main"><div class="xp-top"><b>${CHARS[me.char].name}</b><span class="xp-lv">Lv ${b.level}${b.max ? ' MAX' : ''}</span>
+        ${levelled ? `<span class="xp-up">Level up!</span>` : ''}<span class="xp-gain">+${gain} XP</span></div>
+        <i class="xp-bar"><i id="xpfill" style="width:${levelled ? 0 : Math.round(progress(a) * 100)}%" data-to="${Math.round(progress(b) * 100)}"></i></i>
+        <div class="xp-note">${parts}${b.max ? '' : ` · ${b.need - b.into} XP to Lv ${Math.min(MAX_LEVEL, b.level + 1)}`}</div></div></div>`;
   }
   const rows = [...snap.players].sort((a, b) => b.lives - a.lives || b.kos - a.kos)
     .map(p => `<tr><td>${face(p.char, 'lp-dot')} ${esc(p.name)}</td><td>${p.kos}</td><td>${p.lives}</td></tr>`).join('');
   const el = document.createElement('div');
   el.className = 'results';
   el.innerHTML = `<div class="panel narrow"><h2>${esc(snap.winner)} wins!</h2>
+    ${xpBox}
     <table><tr><th>Player</th><th>KOs</th><th>Lives left</th></tr>${rows}</table>
     ${S.mode === 'host' ? '<button class="btn" id="again">Back to lobby</button>' : '<p class="note">Waiting for the host</p>'}</div>`;
   $('.match').appendChild(el);
+  // fill the XP bar up to where you are now
+  const fill = el.querySelector<HTMLElement>('#xpfill');
+  if (fill) setTimeout(() => { fill.style.width = fill.dataset.to + '%'; if (levelled) sfx('levelUp'); }, 450);
   const again = el.querySelector('#again') as HTMLElement | null;
-  if (again) again.onclick = () => { S.host!.broadcast({ t: 'back' }); endMatchView(); lobbyScreen(); };
+  if (again) again.onclick = () => { if (S.lobby) S.lobby.players[0].xp = allXp(); S.host!.broadcast({ t: 'back' }); endMatchView(); lobbyScreen(); pushLobby(); };
 }
 
 // Tab (or Esc) opens the match menu. Practice pauses; online matches keep going for everyone else.

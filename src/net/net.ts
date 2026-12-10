@@ -16,13 +16,14 @@ function peerOpts(): PeerOptions {
 
 // Peer to peer: the host's browser runs the match, everyone else sends inputs and draws what the host sends back.
 
-export interface LobbyPlayer { id: number; name: string; char: CharId; team: number; ready: boolean }
+export interface LobbyPlayer { id: number; name: string; char: CharId; team: number; ready: boolean; xp?: Record<string, number> }
 export interface LobbyState { code: string; players: LobbyPlayer[]; settings: Settings; hostId: number }
 
 export type ToHost =
-  | { t: 'hello'; name: string }
+  | { t: 'hello'; name: string; xp?: Record<string, number> }
   | { t: 'pick'; char: CharId }
   | { t: 'team'; team: number }
+  | { t: 'xp'; xp: Record<string, number> }
   | { t: 'in'; i: number; q?: number };
 
 export type ToClient =
@@ -46,7 +47,7 @@ export class HostNet {
   conns = new Map<number, DataConnection>();
   fast = new Map<number, DataConnection>();
   nextId = 1;
-  onHello: (id: number, name: string) => void = () => {};
+  onHello: (id: number, name: string, xp?: Record<string, number>) => void = () => {};
   onLeave: (id: number) => void = () => {};
   onMsg: (id: number, m: ToHost) => void = () => {};
 
@@ -70,7 +71,7 @@ export class HostNet {
         conn.on('open', () => { this.conns.set(id, conn); conn.send({ t: 'welcome', you: id } as ToClient); });
         conn.on('data', d => {
           const m = d as ToHost;
-          if (m.t === 'hello') this.onHello(id, m.name);
+          if (m.t === 'hello') this.onHello(id, m.name, m.xp);
           else this.onMsg(id, m);
         });
         conn.on('close', () => { this.conns.delete(id); this.fast.get(id)?.close(); this.fast.delete(id); this.onLeave(id); });
@@ -99,7 +100,7 @@ export class ClientNet {
   onMsg: (m: ToClient) => void = () => {};
   onClose: () => void = () => {};
 
-  join(code: string, name: string): Promise<void> {
+  join(code: string, name: string, xp?: Record<string, number>): Promise<void> {
     const room = PREFIX + code.toUpperCase();
     return new Promise((res, rej) => {
       this.peer = new Peer(peerOpts());
@@ -107,7 +108,7 @@ export class ClientNet {
       this.peer.on('error', e => { clearTimeout(timer); rej(e); });
       this.peer.on('open', () => {
         this.conn = this.peer.connect(room, { reliable: true });
-        this.conn.on('open', () => { clearTimeout(timer); this.conn.send({ t: 'hello', name } as ToHost); res(); });
+        this.conn.on('open', () => { clearTimeout(timer); this.conn.send({ t: 'hello', name, xp } as ToHost); res(); });
         this.conn.on('data', d => {
           const m = d as ToClient;
           if (m.t === 'welcome') { this.you = m.you; this.openFast(room); }

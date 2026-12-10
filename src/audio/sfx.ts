@@ -49,6 +49,11 @@ const R: Record<string, Recipe> = {
   stepStone: ({ t, pan, p, v }) => { E.noise({ t, pan, f: 2600 * p, q: 2, dur: 0.03, vol: 0.05 * v }); E.osc({ t, pan, f: 240 * p, dur: 0.03, vol: 0.03 * v }); },
   stepGrass: ({ t, pan, p, v }) => E.noise({ t, pan, type: 'lowpass', f: 1400 * p, f2: 400, dur: 0.07, vol: 0.07 * v }),
   stepWood: ({ t, pan, p, v }) => { E.osc({ t, pan, f: 190 * p, f2: 140 * p, dur: 0.06, vol: 0.08 * v }); E.noise({ t, pan, f: 900 * p, q: 2, dur: 0.03, vol: 0.04 * v }); },
+  levelUp: ({ t, v }) => {
+    // a bright rising arpeggio with a sparkle on top
+    [72, 76, 79, 84, 88].forEach((m, i) => { E.osc({ t: t + i * 0.07, type: 'square', f: mtof(m), dur: 0.22, vol: 0.06 * v, lp: 3500, verb: 0.3 }); E.osc({ t: t + i * 0.07, f: mtof(m + 12), dur: 0.3, vol: 0.03 * v }); });
+    E.noise({ t: t + 0.32, type: 'highpass', f: 6000, dur: 0.5, vol: 0.05 * v, verb: 0.5 });
+  },
   // snow crunches, ice gives a light skittery tick
   stepSnow: ({ t, pan, p, v }) => { E.noise({ t, pan, f: 1100 * p, q: 1.2, dur: 0.09, vol: 0.075 * v, trem: [60, 0.7] }); E.noise({ t: t + 0.02, pan, type: 'lowpass', f: 700 * p, dur: 0.06, vol: 0.05 * v }); },
   stepIce: ({ t, pan, p, v }) => { E.noise({ t, pan, type: 'highpass', f: 4200 * p, dur: 0.05, vol: 0.04 * v }); E.osc({ t, pan, type: 'triangle', f: 1300 * p, f2: 1100 * p, dur: 0.03, vol: 0.02 * v }); },

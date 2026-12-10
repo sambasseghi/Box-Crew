@@ -246,3 +246,27 @@ th, td { text-align: left; padding: 6px 4px; border-bottom: 2px solid #e4ddd0; }
 .lp-dot:has(img) { overflow: hidden; padding: 0; }
 .chars.small ~ .showcase, #practice-small .showcase { height: 190px; }
 @media (max-height: 820px) { .showcase { height: 180px; } }
+
+/* fighter levels */
+.char .lv { display: flex; flex-direction: column; align-items: center; gap: 3px; margin: -2px 0 4px; }
+.lv-n { font-family: var(--display); font-size: 13px; color: color-mix(in srgb, var(--pc) 70%, #000); letter-spacing: .5px; }
+.lv-bar { display: block; width: 70%; height: 6px; border-radius: 4px; background: rgba(0,0,0,.12); overflow: hidden; border: 1.5px solid var(--ink); }
+.lv-bar > i { display: block; height: 100%; background: var(--pc); }
+.chars.small .char .lv { margin: 0; flex-direction: row; }
+.chars.small .char .lv-bar { width: 34px; }
+.xpbox { display: flex; gap: 12px; align-items: center; margin: 4px 0 14px; padding: 10px 12px; border: 3px solid var(--ink); border-radius: 14px; background: color-mix(in srgb, var(--pc) 15%, #fff); }
+.xpbox .lp-dot { width: 52px; height: 52px; flex: none; }
+.xp-main { flex: 1; display: flex; flex-direction: column; gap: 5px; }
+.xp-top { display: flex; align-items: baseline; gap: 8px; }
+.xp-top b { font-family: var(--display); font-size: 20px; font-weight: 400; }
+.xp-lv { font-family: var(--display); color: color-mix(in srgb, var(--pc) 70%, #000); }
+.xp-gain { margin-left: auto; font-weight: 800; }
+.xp-up { font-family: var(--display); color: #fff; background: var(--pc); border: 2px solid var(--ink); border-radius: 8px; padding: 0 8px; animation: xp-pop .6s ease-out .5s both; }
+@keyframes xp-pop { 0% { transform: scale(0); } 70% { transform: scale(1.25); } 100% { transform: scale(1); } }
+.xp-bar { display: block; height: 12px; border-radius: 7px; background: rgba(0,0,0,.12); border: 2px solid var(--ink); overflow: hidden; }
+.xp-bar > i { display: block; height: 100%; background: var(--pc); transition: width 1.1s cubic-bezier(.2,.8,.2,1); }
+.xp-note { font-size: 12px; opacity: .75; }
+.levels { display: flex; flex-direction: column; gap: 8px; margin-bottom: 10px; }
+.lvrow { display: grid; grid-template-columns: 36px 80px 64px 1fr auto; align-items: center; gap: 8px; }
+.lvrow .lv-bar { width: 100%; height: 10px; }
+.lvrow .lv-xp { font-size: 12px; opacity: .7; }

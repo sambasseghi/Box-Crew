@@ -7,7 +7,7 @@ import { createClient, SupabaseClient } from '@supabase/supabase-js';
 const URL = (import.meta.env.VITE_SUPABASE_URL as string | undefined) ?? 'https://xgiufcislrozarkaszdm.supabase.co';
 const KEY = (import.meta.env.VITE_SUPABASE_KEY as string | undefined) ?? 'sb_publishable_qcEcvkzvlz-QW4ern5nW9A_DQEJ5dzp';
 
-export interface Profile { id: string; username: string; matches: number; wins: number; kos: number; fighters: Record<string, number>; created_at: string }
+export interface Profile { id: string; username: string; matches: number; wins: number; kos: number; fighters: Record<string, number>; xp: Record<string, number>; created_at: string }
 
 let client: SupabaseClient | null = null;
 export const accountsEnabled = () => !!(URL && KEY);
@@ -31,7 +31,7 @@ const friendly = (msg: string) => {
 async function loadProfile(): Promise<Profile | null> {
   const { data: { user } } = await sb().auth.getUser();
   if (!user) { profile = null; return null; }
-  const { data } = await sb().from('bc_profiles').select('id, username, matches, wins, kos, fighters, created_at').eq('id', user.id).maybeSingle();
+  const { data } = await sb().from('bc_profiles').select('id, username, matches, wins, kos, fighters, xp, created_at').eq('id', user.id).maybeSingle();
   profile = (data as Profile) ?? null;
   return profile;
 }
@@ -72,6 +72,24 @@ export async function recordMatch(won: boolean, kos: number, char: string) {
   if (!profile) return;
   const { data } = await sb().rpc('bc_record_match', { p_won: won, p_kos: kos, p_char: char });
   if (data) profile = { ...profile, ...(data as Partial<Profile>) };
+}
+
+// ---- fighter XP: on your account when signed in, otherwise kept in this browser
+const GUEST_XP = 'bc_guest_xp';
+function guestXp(): Record<string, number> {
+  try { return JSON.parse(localStorage.getItem(GUEST_XP) || '{}'); } catch { return {}; }
+}
+/** Total XP you have with a fighter. */
+export function fighterXp(char: string): number {
+  return (profile ? profile.xp?.[char] : guestXp()[char]) ?? 0;
+}
+/** All your fighters' XP, for showing levels to the room. */
+export function allXp(): Record<string, number> { return profile ? { ...(profile.xp ?? {}) } : guestXp(); }
+/** Guests keep their XP in this browser; accounts get theirs from the database in recordMatch. */
+export function addGuestXp(char: string, gain: number) {
+  if (profile) return;
+  const x = guestXp(); x[char] = (x[char] ?? 0) + gain;
+  try { localStorage.setItem(GUEST_XP, JSON.stringify(x)); } catch { /* storage full or blocked */ }
 }
 
 /** Fetch the latest numbers, for the profile page. */
