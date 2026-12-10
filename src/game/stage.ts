@@ -10,6 +10,12 @@ export interface Trampoline { x: number; d: number; r: number; top: number }
 /** A dance floor that throws everyone standing on it into the air when the beat drops. */
 export interface DanceFloor { x0: number; x1: number; d0: number; d1: number; period: number; warn: number; first: number; launchV: number }
 export type Surface = 'stone' | 'grass' | 'wood';
+/**
+ * Where a background person stands. They are scenery in 2D, but while the arena is 3D
+ * they are solid and can be knocked about, then walk back here.
+ * y is the height they stand at home, r their width as a circle and h their height.
+ */
+export interface NpcSpot { x: number; y: number; d: number; turn: number; r: number; h: number }
 
 export interface StageDef {
   id: ArenaId;
@@ -23,6 +29,7 @@ export interface StageDef {
   roofs: Roof[];
   trampolines: Trampoline[];
   dance?: DanceFloor;
+  npcs: NpcSpot[];
   depth: { front: number; back: number };
   blast: { left: number; right: number; bottom: number; top: number };
   spawns: number[];
@@ -60,6 +67,7 @@ const GARDEN: StageDef = {
   trampolines: [
     { x: -4.35, d: 0, r: 1.0, top: 0.55 },  // on the lawn, bounces up to the pergola or treehouse
   ],
+  npcs: [],
   depth: { front: -3, back: 8.7 },
   blast: { left: -21, right: 21, bottom: -12, top: 17 },
   spawns: [-8, 8, -3, 3, 0],
@@ -79,22 +87,29 @@ const CLUB: StageDef = {
     { x0: 6.5, x1: 13, y: 1.1 },    // the DJ's raised stage
   ],
   platforms: [
-    { x0: -12.2, x1: -7.8, y: 1.15, d0: -1.2, d1: 0.9 },  // bar counter, the low one
+    { x0: -12.36, x1: -7.64, y: 1.15, d0: -0.1, d1: 2.0 }, // bar counter, the low one
     { x0: -13, x1: -6.2, y: 4.4, d0: -2.2, d1: 3.5 },     // VIP balcony
-    { x0: 8.3, x1: 11.3, y: 2.35, d0: -0.6, d1: 1.2 },    // DJ decks
+    { x0: 8.2, x1: 11.4, y: 2.35, d0: -0.1, d1: 1.3 },    // DJ decks
     { x0: -3.6, x1: 3.6, y: 6.3, d0: -2, d1: 6 },         // lighting rig over the dance floor
     { x0: 6.6, x1: 7.8, y: 3.5, d0: 2.5, d1: 4.5, only3d: true },   // speaker stack, left of the booth
     { x0: 11.8, x1: 13, y: 3.5, d0: 2.5, d1: 4.5, only3d: true },   // speaker stack, right of the booth
   ],
   walls3d: [
-    { x0: -12.2, x1: -7.8, d0: -1.2, d1: 0.9, top: 1.1 },  // the bar's body
-    { x0: 8.3, x1: 11.3, d0: -0.6, d1: 1.2, top: 2.3 },    // the DJ booth
+    { x0: -12.2, x1: -7.8, d0: 0.14, d1: 1.9, top: 1.1 },  // the bar's body
+    { x0: -12.6, x1: -7.4, d0: 3.0, d1: 3.6, top: 3.85 },  // the tall bottle shelf behind it
+    { x0: 8.3, x1: 11.3, d0: 0.13, d1: 1.22, top: 2.3 },   // the DJ booth
     { x0: 6.6, x1: 7.8, d0: 2.5, d1: 4.5, top: 3.45 },     // speakers
     { x0: 11.8, x1: 13, d0: 2.5, d1: 4.5, top: 3.45 },
   ],
   roofs: [],
   trampolines: [],
   dance: { x0: -4.5, x1: 4.5, d0: -2.6, d1: 4.5, period: 20 * FPS, warn: 3 * FPS, first: 15 * FPS, launchV: 21 },
+  npcs: [
+    { x: 10.75, y: 1.5, d: 1.75, turn: -0.2, r: 0.36, h: 1.95 },  // the DJ, on a low step behind the decks
+    { x: -2.8, y: 0, d: 5.6, turn: 0.25, r: 0.34, h: 1.85 },       // dancers at the back
+    { x: 0.5, y: 0, d: 6.2, turn: -0.1, r: 0.34, h: 1.85 },
+    { x: 3.2, y: 0, d: 5.5, turn: -0.3, r: 0.34, h: 1.85 },
+  ],
   depth: { front: -3, back: 8.7 },
   blast: { left: -21, right: 21, bottom: -12, top: 17 },
   spawns: [-8, 8.8, -3, 3, 0],

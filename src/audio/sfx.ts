@@ -166,6 +166,13 @@ const R: Record<string, Recipe> = {
     E.noise({ t, type: 'highpass', f: 4500, dur: 1.6, vol: 0.22 * v, verb: 0.5 });
     E.noise({ t, type: 'lowpass', f: 1800, f2: 200, dur: 0.6, vol: 0.4 * v });
   },
+  npcOw: ({ t, pan, p, v }) => {
+    // a short "ow!" from someone in the crowd; p sets how high their voice is
+    const f = 150 * p;
+    E.voice({ t, pan, dur: 0.34, vol: 0.22 * v, a: 0.01, drive: 2.5, breath: 0.18, verb: 0.2,
+      pitch: [[0, f * 1.45], [0.07, f * 1.75], [0.34, f * 0.95]],
+      formants: [[560, 8, 1], [880, 9, 0.6], [2500, 11, 0.2]] });
+  },
   floorLaunch: ({ t, pan, v }) => { E.noise({ t, pan, f: 500, f2: 3000, q: 1, dur: 0.35, vol: 0.14 * v }); E.osc({ t, pan, f: 300, f2: 900, dur: 0.25, vol: 0.05 * v }); },
   clank: ({ t, pan, v }) => {
     [1480, 2230, 3010].forEach((f, i) => E.osc({ t, pan, f, dur: 0.35, vol: (0.08 - i * 0.02) * v, verb: 0.2 }));

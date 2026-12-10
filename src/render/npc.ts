@@ -3,8 +3,9 @@ import { makeToon, makeOutline } from './toon';
 import { TEX } from './fx';
 
 // Background people for the arenas: simple figures in the same toon style as the fighters,
-// with big heads and ink outlines. They are scenery only, nobody can hit or stand on them.
-// They face the camera and move on the beat.
+// with big heads and ink outlines. They face the camera and move on the beat.
+// While the arena is 3D they can be knocked about: they flail, sit there dazed with stars
+// round their head, then walk back to their spot rubbing their head.
 
 type Rgb = [number, number, number];
 export type HairStyle = 'long' | 'bun' | 'pony' | 'short';
@@ -41,6 +42,10 @@ export class Npc {
   private legA = new THREE.Group(); private shinA = new THREE.Group();
   private legB = new THREE.Group(); private shinB = new THREE.Group();
   private phase: number;
+  // reacting to hits, following the game's state for this person
+  private mode = 0; private seq = 0; private hurtT = 99; private walkT = 0;
+  private lastY = 0; private vy = 0; private landedAt = -1; private squash = 0; private baseScale = 1;
+  private stars = new THREE.Group();
 
   constructor(private spec: NpcSpec) {
     this.phase = spec.phase ?? 0;
@@ -103,6 +108,31 @@ export class Npc {
     const shadow = new THREE.Mesh(new THREE.PlaneGeometry(0.7, 0.4).rotateX(-Math.PI / 2),
       new THREE.MeshBasicMaterial({ map: TEX.glow, color: 0x000000, transparent: true, opacity: 0.4, depthWrite: false }));
     shadow.position.y = 0.01; this.root.add(shadow);
+    // dizzy stars, shown while they sit dazed after a hit
+    for (let i = 0; i < 3; i++) {
+      const st = new THREE.Sprite(new THREE.SpriteMaterial({ map: TEX.star, color: 0xfff2a0, transparent: true, depthWrite: false, toneMapped: false }));
+      st.scale.setScalar(0.26); st.renderOrder = 5; this.stars.add(st);
+    }
+    this.stars.position.y = 0.74; this.stars.visible = false; this.head.add(this.stars);
+  }
+
+  /** Follow the game: where they are, 0 at home, 1 knocked about, 2 walking home, the hit count, and facing. */
+  follow(x: number, y: number, d: number, st: number, seq: number, face: number, dt: number) {
+    if (seq > this.seq) { this.hurtT = 0; this.landedAt = -1; this.squash = 1; }
+    this.seq = seq;
+    if (this.mode !== 2 && st === 2) this.walkT = 0;
+    this.mode = st;
+    if (dt > 0) this.vy += ((y - this.lastY) / dt - this.vy) * Math.min(1, dt * 20);
+    this.lastY = y;
+    this.root.position.set(x, y, -d);
+    // turn smoothly, quicker when hit
+    const diff = Math.atan2(Math.sin(face - this.root.rotation.y), Math.cos(face - this.root.rotation.y));
+    this.root.rotation.y += diff * Math.min(1, dt * (st === 1 ? 18 : 8));
+    this.hurtT += dt; this.walkT += dt;
+    if (this.baseScale === 1 && this.root.scale.x !== 1) this.baseScale = this.root.scale.x;
+    this.squash = Math.max(0, this.squash - dt * 5);
+    const sq = 1 - 0.18 * this.squash;
+    this.root.scale.set(this.baseScale / Math.sqrt(sq), this.baseScale * sq, this.baseScale / Math.sqrt(sq));
   }
 
   private hair(s: NpcSpec) {
@@ -174,5 +204,67 @@ export class Npc {
     }
     // jumping for a moment after the drop
     if (energy > 0 && this.spec.dance !== 'dj') this.hips.position.y += Math.max(0, Math.sin(ph)) * 0.12;
+    this.stars.visible = false;
+    if (this.mode === 1) this.hurtPose();
+    else if (this.mode === 2) this.walkPose();
+  }
+
+  private hurtPose() {
+    const t = this.hurtT;
+    const all = [this.torso, this.head, this.armA, this.foreA, this.armB, this.foreB, this.legA, this.shinA, this.legB, this.shinB];
+    all.forEach(g => g.rotation.set(0, 0, 0));
+    this.hips.rotation.set(0, 0, 0);
+    const air = t < 0.25 || Math.abs(this.vy) > 0.6;
+    if (air && this.landedAt < 0) {
+      // flying: arms and legs everywhere
+      const w = Math.sin(t * 28);
+      this.hips.position.set(0, 0.62, 0);
+      this.torso.rotation.x = -0.45; this.head.rotation.x = -0.4;
+      this.armA.rotation.set(0, 0, -2.2 - w * 0.4); this.armB.rotation.set(0, 0, 2.2 - w * 0.4);
+      this.foreA.rotation.z = -0.5 + w * 0.5; this.foreB.rotation.z = 0.5 + w * 0.5;
+      this.legA.rotation.x = -0.9 + w * 0.5; this.shinA.rotation.x = 1.2;
+      this.legB.rotation.x = -0.5 - w * 0.5; this.shinB.rotation.x = 1.0;
+      return;
+    }
+    if (this.landedAt < 0) { this.landedAt = t; this.squash = 0.8; }
+    const down = t - this.landedAt;
+    if (t < 1.7) {
+      // sat on the floor, propped on their hands, head going round with stars
+      const k = Math.min(1, down * 8);
+      this.hips.position.set(0, 0.62 - 0.42 * k, 0);
+      this.legA.rotation.set(-1.45 * k, 0, -0.15); this.shinA.rotation.x = 0.35 * k;
+      this.legB.rotation.set(-1.3 * k, 0, 0.15); this.shinB.rotation.x = 0.5 * k;
+      this.torso.rotation.x = -0.35 * k;
+      this.armA.rotation.set(0.7 * k, 0, -0.5); this.armB.rotation.set(0.7 * k, 0, 0.5);
+      this.head.rotation.set(Math.cos(t * 7) * 0.2, 0, Math.sin(t * 7) * 0.25);
+      this.stars.visible = true;
+    } else {
+      // back up, wobbling on their feet
+      const w = t * 6;
+      this.hips.position.set(Math.sin(w) * 0.05, 0.6, 0);
+      this.torso.rotation.set(Math.cos(w) * 0.12, 0, Math.sin(w) * 0.18);
+      this.head.rotation.set(Math.cos(w + 1) * 0.2, 0, Math.sin(w + 1) * 0.3);
+      this.armA.rotation.set(0, 0, -0.25 - Math.sin(w) * 0.15); this.armB.rotation.set(0, 0, 0.25 - Math.sin(w) * 0.15);
+      this.legA.rotation.x = -0.15; this.shinA.rotation.x = 0.3; this.legB.rotation.x = -0.1; this.shinB.rotation.x = 0.25;
+      this.stars.visible = true;
+    }
+    if (this.stars.visible) this.stars.children.forEach((st, i) => {
+      const a = t * 5 + (i / 3) * Math.PI * 2;
+      st.position.set(Math.cos(a) * 0.4, Math.sin(t * 8 + i) * 0.04, Math.sin(a) * 0.4);
+    });
+  }
+
+  private walkPose() {
+    const ph = this.walkT * Math.PI * 2 * 1.7, sw = Math.sin(ph);
+    const all = [this.torso, this.head, this.armA, this.foreA, this.armB, this.foreB, this.legA, this.shinA, this.legB, this.shinB];
+    all.forEach(g => g.rotation.set(0, 0, 0));
+    this.hips.rotation.set(0, 0, 0);
+    this.hips.position.set(0, 0.62 - Math.abs(Math.cos(ph)) * 0.03, 0);
+    this.legA.rotation.x = sw * 0.55; this.shinA.rotation.x = Math.max(0, sw) * 0.7;
+    this.legB.rotation.x = -sw * 0.55; this.shinB.rotation.x = Math.max(0, -sw) * 0.7;
+    this.torso.rotation.y = sw * 0.1;
+    this.armA.rotation.set(-sw * 0.5, 0, -0.12); this.foreA.rotation.x = -0.35;
+    if (this.walkT < 1.4) { this.armB.rotation.set(-0.3, 0, 2.3); this.foreB.rotation.z = 1.9; this.head.rotation.z = 0.12; } // rubbing their head
+    else { this.armB.rotation.set(sw * 0.5, 0, 0.12); this.foreB.rotation.x = -0.35; }
   }
 }

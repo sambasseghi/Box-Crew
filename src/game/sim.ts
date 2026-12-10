@@ -29,11 +29,17 @@ export interface Player {
 export interface Settings { lives: number; minutes: number; friendlyFire: boolean; teams: boolean; practice: boolean; arena?: string }
 
 export type EventKind = 'hit' | 'clank' | 'ko' | 'riff' | 'slam' | 'heal' | 'ult' | 'respawn' | 'jump' | 'land' | 'bounce' | 'grab' | 'buildup' | 'drop';
-export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage' }
+export interface GameEvent { k: EventKind; x: number; y: number; big?: boolean; who?: number; n?: number; dmg?: number; src?: 'beam' | 'rage'; d?: number; npc?: number }
+
+/** A background person. st: 0 at home, 1 knocked about, 2 walking back home. seq goes up on every hit. */
+export interface NpcState {
+  x: number; y: number; d: number; vx: number; vy: number; vd: number;
+  st: 0 | 1 | 2; t: number; seq: number; face: number; best: number; stuck: number; ghost: boolean;
+}
 
 export interface Game {
   frame: number; players: Player[]; timer: number; mode3d: number; sudden: boolean;
-  over: boolean; winner: string; settings: Settings; events: GameEvent[]; arena: ArenaId;
+  over: boolean; winner: string; settings: Settings; events: GameEvent[]; arena: ArenaId; npcs: NpcState[];
 }
 
 const G = 32, JUMP_V = 12, FPS = 60;
@@ -42,6 +48,8 @@ const MOG_FRAMES = 7.5 * FPS;
 const BOUNCE_V = 20.8, SOFT_BOUNCE_V = 7;
 const ACT = B.LIGHT | B.HEAVY | B.SPECIAL | B.ULT | B.DODGE;
 const EDGE_X = 13.02, CLING_FRAMES = 150;
+// background people: how long they stay down after a hit, how fast they walk home, and an id range for hit lists
+const NPC_HURT = 150, NPC_WALK = 2.4, NPC_ID = 1000;
 
 function newFx(): Fx {
   return { rage: 0, tired: 0, mog: 0, love: 0, loveNext: 1800 + Math.floor(Math.random() * 900), sprint: 0, still: 0,
@@ -62,7 +70,8 @@ export function createGame(entries: { id: number; name: string; char: CharId; te
     fx: newFx(), input: 0, prev: 0, buf: 0, kos: 0,
     actBuf: 0, actBufT: 0, jumpBuf: 0, coyote: 0, hop: false, clingUsed: 0, clingCd: 0,
   }));
-  return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [], arena };
+  const npcs: NpcState[] = STAGE.npcs.map(s => ({ x: s.x, y: s.y, d: s.d, vx: 0, vy: 0, vd: 0, st: 0, t: 0, seq: 0, face: s.turn, best: 0, stuck: 0, ghost: false }));
+  return { frame: 0, players, timer: settings.minutes * 60 * FPS, mode3d: 0, sudden: false, over: false, winner: '', settings, events: [], arena, npcs };
 }
 
 export const effChar = (p: Player): CharId => (p.fx.theft > 0 && p.fx.theftChar ? p.fx.theftChar : p.char);
@@ -177,6 +186,114 @@ function boxHit(g: Game, a: Player, h: Hit, sx = 1, extra?: { special?: boolean 
     a.hitIds.push(v.id);
     applyHit(g, a, v, { ...h, ...extra }, a.facing, g.mode3d > 0 ? (v.d - a.d) * 0.5 : 0);
   }
+  // the background people can be hit while the arena is 3D
+  if (g.mode3d > 0) STAGE.npcs.forEach((s, i) => {
+    const n = g.npcs[i];
+    if (!n || a.hitIds.includes(NPC_ID + i)) return;
+    if (Math.abs(n.x - cx) > hw + s.r) return;
+    if (cy + hh < n.y || cy - hh > n.y + s.h) return;
+    if (Math.abs(n.d - a.d) > 0.9) return;
+    a.hitIds.push(NPC_ID + i);
+    npcHit(g, a, i, { ...h, ...extra }, a.facing, (n.d - a.d) * 0.5);
+  });
+}
+
+// ---------------------------------------------------------------- the background people
+
+/** A person gets knocked flying. They stay down for a bit, then walk back to their spot. */
+function npcHit(g: Game, a: Player, i: number, hit: HitInfo, dirX: number, dirD = 0) {
+  const n = g.npcs[i];
+  const kb = Math.min(20, Math.max(8, hit.base + hit.growth * hit.dmg * 1.4));
+  const ang = Math.max(hit.angle, 35) * Math.PI / 180, len = Math.hypot(dirX, dirD) || 1;
+  n.vx = Math.cos(ang) * kb * dirX / len; n.vd = Math.cos(ang) * kb * dirD / len; n.vy = Math.sin(ang) * kb;
+  n.y += 0.02; n.st = 1; n.t = 0; n.seq++; n.ghost = false; n.stuck = 0;
+  // they turn to face whoever hit them
+  n.face = Math.atan2(a.x - n.x, n.d - a.d);
+  if (!hit.beam) a.freeze = Math.max(a.freeze, 4);
+  g.events.push({ k: 'hit', x: n.x, y: n.y + 1, d: n.d, npc: i, big: kb > 11, dmg: hit.beam ? 3 : hit.dmg, src: hit.beam ? 'beam' : undefined });
+}
+
+/** Hits from things that are not hitboxes, like Ben's lasers, use this to reach the people too. */
+function npcsInLine(g: Game, p: Player, eyeY: number, beam: boolean) {
+  if (g.mode3d <= 0) return;
+  STAGE.npcs.forEach((s, i) => {
+    const n = g.npcs[i]; if (!n) return;
+    const dx = (n.x - p.x) * p.facing;
+    if (dx < 0.3 || dx > 18 || eyeY < n.y || eyeY > n.y + s.h || Math.abs(n.d - p.d) > 0.9) return;
+    if (beam) {
+      const last = p.hitTimers[NPC_ID + i] ?? -99;
+      if (g.frame - last < 10) return;
+      p.hitTimers[NPC_ID + i] = g.frame;
+      npcHit(g, p, i, { dmg: 3, base: 5.5, growth: 0.4, angle: 25, beam: true }, p.facing);
+    } else {
+      if (p.hitIds.includes(NPC_ID + i)) return;
+      p.hitIds.push(NPC_ID + i);
+      npcHit(g, p, i, { dmg: 8, base: 9.5, growth: 0.62, angle: 25 }, p.facing);
+    }
+  });
+}
+
+function stepNpcs(g: Game) {
+  STAGE.npcs.forEach((spot, i) => {
+    const n = g.npcs[i]; if (!n || n.st === 0) return;
+    n.t++;
+    const px = n.x, py = n.y;
+    const home = () => Math.hypot(spot.x - n.x, spot.d - n.d);
+    if (n.st === 2) {
+      const dist = home();
+      if (dist < 0.06) { n.x = spot.x; n.d = spot.d; n.y = spot.y; n.vx = n.vy = n.vd = 0; n.st = 0; n.t = 0; n.face = spot.turn; return; }
+      // walk straight home; if something blocks the way for a while, walk through it
+      if (dist < n.best - 0.01) { n.best = dist; n.stuck = 0; } else if (++n.stuck > 24) n.ghost = true;
+      const sp = Math.min(NPC_WALK, dist * FPS);
+      n.vx = (spot.x - n.x) / dist * sp; n.vd = (spot.d - n.d) / dist * sp;
+      n.face = Math.atan2(spot.x - n.x, n.d - spot.d);
+    }
+    n.vy = Math.max(-26, n.vy - G / FPS);
+    n.x += n.vx / FPS; n.y += n.vy / FPS; n.d += n.vd / FPS;
+    // they never leave the room
+    n.x = Math.max(-12.6, Math.min(12.6, n.x));
+    n.d = Math.max(STAGE.depth.front + 0.4, Math.min(STAGE.depth.back - 0.4, n.d));
+    if (!n.ghost) for (const w of STAGE.walls3d) {
+      const top = w.top ?? 3;
+      if (n.x > w.x0 - 0.2 && n.x < w.x1 + 0.2 && n.d > w.d0 - 0.2 && n.d < w.d1 + 0.2 && n.y < top && py < top) {
+        const opts = [n.x - w.x0 + 0.2, w.x1 + 0.2 - n.x, n.d - w.d0 + 0.2, w.d1 + 0.2 - n.d];
+        const k = opts.indexOf(Math.min(...opts));
+        if (k < 2) { n.x = k === 0 ? w.x0 - 0.2 : w.x1 + 0.2; n.vx *= -0.3; } else { n.d = k === 2 ? w.d0 - 0.2 : w.d1 + 0.2; n.vd *= -0.3; }
+      }
+    }
+    // knocked into someone else: shuffle apart rather than stand inside each other
+    STAGE.npcs.forEach((o, j) => {
+      const m = g.npcs[j]; if (j === i || !m) return;
+      const dx = n.x - m.x, dd = n.d - m.d, dist = Math.hypot(dx, dd), min = spot.r + o.r;
+      if (dist >= min || dist < 1e-4 || Math.abs(n.y - m.y) > 1.5) return;
+      n.x = m.x + dx / dist * min; n.d = m.d + dd / dist * min;
+    });
+    // the floor: their little step at home, otherwise the ground under them
+    let floor = groundAt(n.x) ?? 0;
+    if (home() < 0.35) floor = Math.max(floor, spot.y);
+    let grounded = false;
+    if (n.y <= floor) {
+      if (py >= floor - 0.4 || n.st === 2) { n.y = floor; n.vy = 0; grounded = true; }
+      else { n.x = px; n.vx = 0; } // flew into the side of a step
+    }
+    if (grounded && n.st === 1) { n.vx *= 0.82; n.vd *= 0.82; }
+    if (n.st === 1 && n.t >= NPC_HURT && grounded) { n.st = 2; n.t = 0; n.best = home() + 1; n.stuck = 0; n.ghost = false; }
+  });
+}
+
+/** While the arena is 3D the people are solid: fighters walk round them, or jump over their heads. */
+function collideNpcs(g: Game, p: Player) {
+  const w = CHARS[effChar(p)].width * 0.4, h = CHARS[effChar(p)].height;
+  STAGE.npcs.forEach((s, i) => {
+    const n = g.npcs[i]; if (!n) return;
+    if (p.y > n.y + s.h - 0.25 || p.y + h < n.y + 0.1) return;
+    let dx = p.x - n.x, dd = p.d - n.d;
+    const dist = Math.hypot(dx, dd), min = s.r + w;
+    if (dist >= min) return;
+    if (dist < 1e-4) { dx = p.facing || 1; dd = 0; }
+    const l = Math.hypot(dx, dd);
+    p.x = n.x + dx / l * min; p.d = n.d + dd / l * min;
+  });
 }
 
 // ---------------------------------------------------------------- specials and ultimates
@@ -269,6 +386,11 @@ function ultTick(g: Game, p: Player) {
       for (const v of g.players) if (canHit(g, p, v) && Math.abs(v.x - p.x) < 3.5 && Math.abs(v.y - p.y) < 2.5)
         applyHit(g, p, v, { dmg: 18, base: 9, growth: 0.7, angle: 70, stun: 20 }, Math.sign(v.x - p.x) || 1);
       g.mode3d = MODE3D_FRAMES;
+      // the slam that turns the arena 3D also throws anyone nearby off their feet
+      STAGE.npcs.forEach((s, i) => {
+        const n = g.npcs[i];
+        if (n && Math.hypot(n.x - p.x, n.d - p.d) < 3.5 && Math.abs(n.y - p.y) < 2.5) npcHit(g, p, i, { dmg: 10, base: 8, growth: 0.5, angle: 70 }, Math.sign(n.x - p.x) || 1, (n.d - p.d) * 0.4);
+      });
       g.events.push({ k: 'slam', x: p.x, y: p.y });
     }
   }
@@ -453,7 +575,7 @@ function stepPlayer(g: Game, p: Player) {
   if (p.vy < -26) p.vy = -26;
   const px = p.x, py = p.y;
   p.x += p.vx / FPS; p.y += p.vy / FPS; p.d += p.vd / FPS;
-  if (in3d) collide3d(p, py);
+  if (in3d) { collide3d(p, py); collideNpcs(g, p); }
   land(g, p, px, py);
   if (p.state === 'air' && !p.grounded && p.vy <= 0 && p.clingCd <= 0 && p.clingUsed < 2
       && Math.abs(p.x) >= 12.9 && Math.abs(p.x) <= 13.8 && p.vx * Math.sign(p.x) < 2 && p.y < 0.4 && p.y > -2.8) {
@@ -554,6 +676,7 @@ function bounce(g: Game, p: Player, py: number, wasGrounded: boolean): boolean {
 
 function laserHits(g: Game, p: Player, beam: boolean) {
   const eyeY = p.y + 1.55;
+  npcsInLine(g, p, eyeY, beam);
   for (const v of g.players) {
     if (!canHit(g, p, v)) continue;
     const dx = (v.x - p.x) * p.facing;
@@ -617,6 +740,7 @@ export function step(g: Game, inputs: Record<number, number>) {
   for (const p of g.players) { p.prev = p.input; p.input = inputs[p.id] ?? 0; }
   for (const p of g.players) if (!p.out) stepPlayer(g, p);
   danceFloor(g);
+  stepNpcs(g);
   for (const p of g.players) pickAnim(g, p);
   if (g.mode3d > 0) g.mode3d--;
   if (!g.settings.practice) {

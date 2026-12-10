@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { makeToon, makeOutline } from './toon';
 import { STAGES } from '../game/stage';
 import { GameEvent } from '../game/sim';
+import { NSnap } from '../game/snapshot';
 import { TEX } from './fx';
 import { Npc } from './npc';
 
@@ -41,8 +42,7 @@ export class ClubFloor {
   private buildPeople() {
     const dj = new Npc({ skin: [0.42, 0.25, 0.16], hair: [0.03, 0.02, 0.02], hairStyle: 'short', top: [0.78, 0.78, 0.82],
       bottom: [0.1, 0.12, 0.2], bottomStyle: 'trousers', shoes: [0.9, 0.9, 0.9], headphones: true, dance: 'dj' });
-    // he stands on a low step behind the decks so he shows above the booth
-    dj.root.position.set(10.75, 1.5, -1.75); dj.root.scale.setScalar(1.15); dj.root.rotation.y = -0.2;
+    dj.root.scale.setScalar(1.15);
     const dancers = [
       new Npc({ skin: [0.85, 0.62, 0.48], hair: [0.55, 0.36, 0.14], hairStyle: 'long', top: [0.45, 0.12, 0.7],
         bottom: [0.45, 0.12, 0.7], bottomStyle: 'dress', shoes: [0.05, 0.05, 0.06], dance: 'wave', phase: 0.1 }),
@@ -51,9 +51,13 @@ export class ClubFloor {
       new Npc({ skin: [0.7, 0.5, 0.36], hair: [0.12, 0.06, 0.03], hairStyle: 'pony', top: [0.1, 0.65, 0.75],
         bottom: [0.05, 0.05, 0.06], bottomStyle: 'skirt', shoes: [0.85, 0.15, 0.45], dance: 'groove', phase: 0.6 }),
     ];
-    const spots: [number, number, number][] = [[-2.8, 5.6, 0.25], [0.5, 6.2, -0.1], [3.2, 5.5, -0.3]];
-    dancers.forEach((n, i) => { const [x, d, turn] = spots[i]; n.root.position.set(x, 0, -d); n.root.rotation.y = turn; n.root.scale.setScalar(1.12); });
-    for (const n of [dj, ...dancers]) { this.group.add(n.root); this.people.push(n); }
+    dancers.forEach(n => n.root.scale.setScalar(1.12));
+    // where they stand comes from the arena, because in 3D they can be knocked about and walk back
+    [dj, ...dancers].forEach((n, i) => {
+      const spot = STAGES.club.npcs[i];
+      n.root.position.set(spot.x, spot.y, -spot.d); n.root.rotation.y = spot.turn;
+      this.group.add(n.root); this.people.push(n);
+    });
   }
 
   /** Swap the plain blockout for the Blender model once it has loaded. */
@@ -156,7 +160,7 @@ export class ClubFloor {
     });
   }
 
-  update(dt: number, timing: { until: number; building: boolean } | null, events: GameEvent[]) {
+  update(dt: number, timing: { until: number; building: boolean } | null, events: GameEvent[], npcs?: NSnap[]) {
     this.t += dt;
     if (events.some(e => e.k === 'drop')) { this.flash = 1; this.hot = 10; }
     this.flash = Math.max(0, this.flash - dt * 1.6);
@@ -189,7 +193,11 @@ export class ClubFloor {
       l.dot.scale.setScalar(0.4 + 0.2 * Math.sin(this.t * 20 + l.phase));
     }
     // the people move on the beat, harder after a drop
-    for (const n of this.people) n.update(beatF, this.hot > 0 ? 1 : 0, timing?.building ?? false);
+    this.people.forEach((n, i) => {
+      const ns = npcs?.[i];
+      if (ns) n.follow(ns[0], ns[1], ns[2], ns[3], ns[4], ns[5], dt);
+      n.update(beatF, this.hot > 0 ? 1 : 0, timing?.building ?? false);
+    });
     const beat = this.t * BPM / 60;
     const step = Math.floor(beat);
     const pulse = 1 - (beat % 1); // bright on the beat, fading until the next one

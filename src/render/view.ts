@@ -207,7 +207,7 @@ export class View {
   }
 
   update(snap: Snap | null, dt: number, localId: number) {
-    if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? []);
+    if (this.club?.group.visible) this.club.update(dt, snap ? danceTiming(snap.frame) : null, snap?.events ?? [], snap?.npcs);
     if (!snap) {
       this.menuCamera(dt);
       this.stepTrampolines(dt);
@@ -339,7 +339,7 @@ export class View {
 
   private event(e: GameEvent, snap: Snap) {
     const who = this.modelFor(snap, e.who);
-    const z = who ? -who.p.d : 0;
+    const z = who ? -who.p.d : e.d !== undefined ? -e.d : 0;
     const col = who ? CHARS[who.p.eff].colour : '#ffffff';
     switch (e.k) {
       case 'hit': {

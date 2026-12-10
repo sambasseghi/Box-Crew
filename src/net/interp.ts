@@ -15,7 +15,13 @@ function blendPlayers(a: Snap, b: Snap, t: number, keep?: (p: PSnap) => PSnap | 
     if (!pa || Math.abs(pa.x - pb.x) > 2 || Math.abs(pa.y - pb.y) > 2 || Math.abs(pa.d - pb.d) > 2) return pb;
     return { ...pb, x: lerp(pa.x, pb.x, t), y: lerp(pa.y, pb.y, t), d: lerp(pa.d, pb.d, t) };
   });
-  return { ...b, players };
+  // the background people blend the same way, unless they were just hit
+  const npcs = (b.npcs ?? []).map((nb, i) => {
+    const na = a.npcs?.[i];
+    if (!na || na[4] !== nb[4] || Math.abs(na[0] - nb[0]) > 2 || Math.abs(na[2] - nb[2]) > 2) return nb;
+    return [lerp(na[0], nb[0], t), lerp(na[1], nb[1], t), lerp(na[2], nb[2], t), nb[3], nb[4], nb[5]] as typeof nb;
+  });
+  return { ...b, players, npcs };
 }
 
 /** Host and practice: blend the previous and current game frames. */

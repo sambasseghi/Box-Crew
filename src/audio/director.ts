@@ -65,6 +65,8 @@ export class SoundDirector {
     switch (e.k) {
       case 'hit': {
         const dmg = e.dmg ?? 6;
+        // someone in the crowd says ow; the DJ has a deeper voice than the dancers
+        if (e.npc !== undefined && (e.src !== 'beam' || Math.random() < 0.3)) sfx('npcOw', { x, p: e.npc === 0 ? 0.95 : 1.75, delay: 0.03 });
         if (e.src === 'beam') { sfx('sizzle', { x }); break; }
         if (e.src === 'rage') { sfx(dmg >= 10 || e.big ? 'rageHitHeavy' : 'rageHit', { x }); break; }
         if (e.big) sfx('launch', { x, v: 1 });
